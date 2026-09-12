@@ -4,10 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { createContextPackStore } from "../main/context-pack-store.js";
-import { createProviderCredentialStore } from "../main/provider-credential-store.js";
 
 const PROBE_NAME = "windows_safe_storage";
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const CONTRACT_ARGUMENT = "--contract-only";
 
 class SafeStorageSmokeError extends Error {
@@ -49,10 +48,6 @@ function baseRuntimeResult() {
       electronRuntime: false,
       windowsHost: false,
       encryptionAvailable: false,
-      credentialWrite: false,
-      credentialRestartDecrypt: false,
-      credentialReEncryption: "not_checked",
-      credentialRevoke: false,
       contextWrite: false,
       contextRestartList: false,
       contextReEncryption: false,
@@ -61,7 +56,7 @@ function baseRuntimeResult() {
       cleanup: false
     },
     counts: {
-      stores: 2,
+      stores: 1,
       restartReads: 0,
       plaintextLeaks: 0,
       remainingFiles: 0
@@ -108,16 +103,7 @@ async function main() {
     result.checks.encryptionAvailable = true;
 
     const canaries = createSyntheticCanaries();
-    const credentialPath = path.join(isolatedDirectory, "provider-credential.json");
     const contextPackPath = path.join(isolatedDirectory, "meeting-context-packs.json");
-
-    await exerciseCredentialStore({
-      credentialPath,
-      safeStorage,
-      canaries,
-      result
-    });
-    await assertNoPlaintextLeak(isolatedDirectory, canaries.all);
 
     await exerciseContextPackStore({
       contextPackPath,
@@ -176,71 +162,15 @@ async function main() {
 }
 
 function createSyntheticCanaries() {
-  const credential = `sk-smoke-${randomUUID()}`;
   const contextName = `Synthetic context ${randomUUID()}`;
   const contextInitial = `Synthetic private context ${randomUUID()}`;
   const contextRevised = `Synthetic revised context ${randomUUID()}`;
   return Object.freeze({
-    credential,
     contextName,
     contextInitial,
     contextRevised,
-    all: Object.freeze([credential, contextName, contextInitial, contextRevised])
+    all: Object.freeze([contextName, contextInitial, contextRevised])
   });
-}
-
-async function exerciseCredentialStore({ credentialPath, safeStorage, canaries, result }) {
-  const observations = {
-    decryptions: 0,
-    encryptions: 0,
-    reEncryptionRequested: false
-  };
-  const trackedSafeStorage = {
-    async isAsyncEncryptionAvailable() {
-      return safeStorage.isAsyncEncryptionAvailable();
-    },
-    async encryptStringAsync(plaintext) {
-      observations.encryptions += 1;
-      return safeStorage.encryptStringAsync(plaintext);
-    },
-    async decryptStringAsync(ciphertext) {
-      observations.decryptions += 1;
-      const decrypted = await safeStorage.decryptStringAsync(ciphertext);
-      observations.reEncryptionRequested ||= decrypted?.shouldReEncrypt === true;
-      return decrypted;
-    }
-  };
-
-  const initialStore = createProviderCredentialStore({ credentialPath, safeStorage: trackedSafeStorage });
-  if (!await initialStore.isEncryptionAvailable()) fail("secure_storage_unavailable");
-  await initialStore.importKey(canaries.credential);
-  const beforeRestart = await fs.readFile(credentialPath);
-  if (bufferContainsAnyCanary(beforeRestart, canaries.all)) fail("credential_plaintext_leak");
-  result.checks.credentialWrite = true;
-
-  const restartedStore = createProviderCredentialStore({ credentialPath, safeStorage: trackedSafeStorage });
-  if (await restartedStore.getCredentialState() !== "configured") fail("credential_restart_failed");
-  if (await restartedStore.decryptForRequest() !== canaries.credential) fail("credential_restart_failed");
-  result.checks.credentialRestartDecrypt = true;
-  result.counts.restartReads += 1;
-
-  const afterRestart = await fs.readFile(credentialPath);
-  if (observations.reEncryptionRequested) {
-    if (observations.encryptions < 2 || beforeRestart.equals(afterRestart)) {
-      fail("credential_reencryption_incomplete");
-    }
-    result.checks.credentialReEncryption = "completed";
-  } else {
-    result.checks.credentialReEncryption = "not_needed";
-  }
-  if (observations.decryptions !== 1) fail("credential_restart_failed");
-  if (bufferContainsAnyCanary(afterRestart, canaries.all)) fail("credential_plaintext_leak");
-
-  if (!await restartedStore.revoke()) fail("credential_revoke_incomplete");
-  const revokedStore = createProviderCredentialStore({ credentialPath, safeStorage: trackedSafeStorage });
-  if (await revokedStore.getCredentialState() !== "absent") fail("credential_revoke_incomplete");
-  result.checks.credentialRevoke = true;
-  result.counts.restartReads += 1;
 }
 
 async function exerciseContextPackStore({ contextPackPath, safeStorage, canaries, result }) {

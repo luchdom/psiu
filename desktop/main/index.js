@@ -50,10 +50,11 @@ import {
 } from "./platform.js";
 import { createStartupService, isHiddenLaunch } from "./startup-service.js";
 import { createTrayController, validateTrayStateDto } from "./tray-controller.js";
-import { createOpenAIProvider } from "./openai-provider.js";
 import { createFakeAssistProvider } from "./fake-assist-provider.js";
 import { ProviderController } from "./provider-controller.js";
-import { createProviderCredentialStore } from "./provider-credential-store.js";
+import { ChatGPTProvider } from "./chatgpt-provider.js";
+import { CodexAppServerClient } from "./codex-app-server-client.js";
+import { resolveCodexExecutable } from "./codex-runtime.js";
 import { createContextPackStore } from "./context-pack-store.js";
 import {
   DEFAULT_MEETING_PROFILE_ID,
@@ -377,20 +378,25 @@ function createApplicationTray() {
 }
 
 function createProviderBoundary() {
-  const providerSession = session.fromPartition("meeting-transcriber-openai", { cache: false });
-  const credentialStore = createProviderCredentialStore({
-    credentialPath: path.join(app.getPath("userData"), "openai-credential.json"),
-    safeStorage
+  const runtime = resolveCodexExecutable({
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath
+  });
+  const codexHome = path.join(app.getPath("userData"), "chatgpt-codex");
+  const workspacePath = path.join(codexHome, "workspace");
+  const client = new CodexAppServerClient({
+    executablePath: runtime.executablePath,
+    codexHome,
+    workspacePath,
+    clientVersion: app.getVersion(),
+    runtimeVersion: runtime.version
   });
   providerController = new ProviderController({
-    credentialStore,
-    openAIProvider: createOpenAIProvider({
-      fetch: providerSession.fetch.bind(providerSession)
-    })
+    chatGPTProvider: new ChatGPTProvider({ client, workspacePath })
   });
-  providerController.configure({
-    mode: settings.providerMode,
-    model: settings.openAIModel
+  providerController.configure({ mode: settings.providerMode });
+  providerController.on("status-changed", () => {
+    void publishProviderStatusChanged();
   });
 }
 
@@ -491,6 +497,29 @@ async function refreshOverlayProviderState() {
       consentGranted: false,
       inFlight: false
     });
+  }
+}
+
+async function publishProviderStatusChanged() {
+  let provider;
+  try {
+    provider = await getRendererProviderStatus();
+  } catch {
+    provider = {
+      mode: settings.providerMode,
+      configured: false,
+      authState: "unavailable",
+      runtimeState: "unavailable",
+      consentGranted: false,
+      inFlight: false
+    };
+  }
+  overlayController?.setProviderStatus(provider);
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isLoadingMainFrame()) return;
+  try {
+    mainWindow.webContents.send("meeting:provider-status-changed", provider);
+  } catch {
+    // Provider status is advisory; renderer recovery can request it again.
   }
 }
 
@@ -1047,10 +1076,7 @@ function registerIpc() {
       if (Object.keys(persistedPatch).length > 0) {
         settings = await settingsStore.update(persistedPatch);
       }
-      providerController?.configure({
-        mode: settings.providerMode,
-        model: settings.openAIModel
-      });
+      providerController?.configure({ mode: settings.providerMode });
       void refreshOverlayProviderState();
       return { ok: true, settings: getRendererSettings() };
     } catch (error) {
@@ -1097,18 +1123,23 @@ function registerIpc() {
     try {
       return { ok: true, provider: await getRendererProviderStatus() };
     } catch {
-      return { ok: false, error: "Secure provider status could not be checked." };
+      return { ok: false, error: "ChatGPT connection status could not be checked." };
     }
   });
 
-  ipcMain.handle("meeting:provider-import-clipboard", async (event) => {
+  ipcMain.handle("meeting:provider-connect", async (event, ...args) => {
     if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (args.length !== 0) return providerUnavailableResult();
     if (settingsAreLocked()) return settingsLockedResult();
     try {
       if (!providerController) return providerUnavailableResult();
-      const clipboardValue = clipboard.readText("clipboard");
-      await providerController.importCredential(clipboardValue.trim());
-      if (clipboard.readText("clipboard") === clipboardValue) clipboard.clear("clipboard");
+      const login = await providerController.connectAccount();
+      try {
+        await shell.openExternal(login.authUrl);
+      } catch {
+        await providerController.cancelLogin();
+        return { ok: false, error: "The secure ChatGPT sign-in page could not be opened." };
+      }
       const provider = await getRendererProviderStatus();
       overlayController?.setProviderStatus(provider);
       return { ok: true, provider };
@@ -1117,17 +1148,29 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle("meeting:provider-revoke", async (event) => {
+  ipcMain.handle("meeting:provider-login-cancel", async (event, ...args) => {
     if (!isTrustedIpcEvent(event)) return unauthorizedResult();
-    if (settingsAreLocked()) return settingsLockedResult();
-    if (!providerController || !settingsStore) return providerUnavailableResult();
-    let revokeError = null;
+    if (args.length !== 0) return providerUnavailableResult();
     try {
-      await providerController.revokeCredential();
+      if (!providerController) return providerUnavailableResult();
+      await providerController.cancelLogin();
+      return { ok: true, provider: await getRendererProviderStatus() };
     } catch (error) {
-      providerController.setMode("off");
-      revokeError = error;
+      return { ok: false, error: providerPublicError(error) };
     }
+  });
+
+  ipcMain.handle("meeting:provider-disconnect", async (event, ...args) => {
+    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (args.length !== 0) return providerUnavailableResult();
+    if (!providerController || !settingsStore) return providerUnavailableResult();
+    let disconnectError = null;
+    try {
+      await providerController.disconnectAccount();
+    } catch (error) {
+      disconnectError = error;
+    }
+    providerController.setMode("off");
     const runtimeOffSettings = { ...settings, providerMode: "off" };
     let settingsError = false;
     try {
@@ -1142,26 +1185,26 @@ function registerIpc() {
       settings: getRendererSettings(),
       provider: rendererStatus
     };
-    if (revokeError) {
+    if (disconnectError) {
       return {
         ok: false,
         error: settingsError
-          ? "Assistance is Off for this session, but the saved OpenAI API key could not be removed and the Off preference could not be saved. Restart the app and try again."
-          : "Assistance is Off, but the saved OpenAI API key could not be removed. Try again.",
+          ? "AI assistance is Off for this session, but ChatGPT sign-out could not be confirmed and the Off preference could not be saved. Restart the app and retry Sign out."
+          : "AI assistance is Off, but ChatGPT sign-out could not be confirmed. Retry Sign out.",
         ...safeState
       };
     }
     if (settingsError) {
       return {
         ok: false,
-        error: "The saved OpenAI API key was removed and assistance is Off for this session, but the Off preference could not be saved. Restart the app and verify Settings.",
+        error: "ChatGPT was disconnected and assistance is Off for this session, but the Off preference could not be saved. Restart the app and verify Settings.",
         ...safeState
       };
     }
     if (!rendererStatus) {
       return {
         ok: false,
-        error: "The saved OpenAI API key was removed and assistance is Off, but secure provider status could not be refreshed.",
+        error: "ChatGPT was disconnected and assistance is Off, but connection status could not be refreshed.",
         ...safeState
       };
     }
@@ -1499,21 +1542,26 @@ function getRendererSettings() {
 async function getRendererProviderStatus() {
   if (!providerController) throw new Error("provider_unavailable");
   const status = await providerController.getStatus();
-  if (!["absent", "configured", "invalid", "unreadable"].includes(status.credentialState)) {
+  if (!["signed_out", "signed_in", "wrong_method", "unavailable", "sign_out_failed"].includes(status.authState)
+    || !["ready", "unavailable"].includes(status.runtimeState)) {
     throw new Error("provider_status_invalid");
   }
   return {
     mode: status.mode,
     model: status.model,
     configured: status.configured,
-    credentialState: status.credentialState,
     removable: status.removable,
-    encryptionAvailable: status.encryptionAvailable,
+    authState: status.authState,
+    runtimeState: status.runtimeState,
+    runtimeVersion: status.runtimeVersion,
+    loginPending: status.loginPending,
+    loginFailed: status.loginFailed,
+    planType: status.planType,
     consentGranted: status.consentGranted,
     inFlight: status.inFlight,
     catalog: {
       modes: status.catalog.modes,
-      openAIModels: status.catalog.openAIModels
+      chatGPTModels: status.catalog.chatGPTModels
     },
     disclosure: status.disclosure
   };
@@ -1529,12 +1577,16 @@ async function getRendererAssistStatus() {
   const requestSnapshot = assistController?.getRequestContextSnapshot() ?? null;
   const provider = fakeAssistEnabled
     ? {
-        mode: "openai",
-        model: "development-fake",
+        mode: "chatgpt",
+        model: { id: "development-fake", label: "Development fake", isDefault: true },
         configured: true,
-        credentialState: "configured",
         removable: false,
-        encryptionAvailable: true,
+        authState: "signed_in",
+        runtimeState: "ready",
+        runtimeVersion: "development-fake",
+        loginPending: false,
+        loginFailed: false,
+        planType: "unknown",
         consentGranted: Boolean(
           snapshot
             && fakeAssistConsent?.sessionId === snapshot.sessionId
@@ -1719,26 +1771,26 @@ function modelCatalogUnavailableResult() {
 }
 
 function providerUnavailableResult() {
-  return { ok: false, error: "Secure provider settings are unavailable." };
+  return { ok: false, error: "ChatGPT assistance settings are unavailable." };
 }
 
 function providerPublicError(error) {
   const messages = new Map([
-    ["invalid_credential", "Copy a valid OpenAI API key, then try importing again."],
-    ["credential_cleanup_required", "Remove the saved OpenAI API key before importing another key."],
-    ["secure_storage_unavailable", "Secure credential storage is unavailable on this computer."],
-    ["credential_encryption_failed", "The OpenAI API key could not be stored securely."],
-    ["credential_write_failed", "The OpenAI API key could not be stored securely."],
-    ["credential_revoke_failed", "The saved OpenAI API key could not be removed."],
-    ["credential_read_failed", "The saved OpenAI API key could not be read."],
-    ["credential_corrupt", "The saved OpenAI API key is invalid. Remove it and add it again."]
+    ["chatgpt_login_failed", "ChatGPT sign-in could not start. Try again."],
+    ["chatgpt_already_connected", "ChatGPT is already connected."],
+    ["chatgpt_wrong_login_method", "Sign out of the existing Codex account before connecting ChatGPT."],
+    ["chatgpt_logout_failed", "ChatGPT sign-out could not be completed. Try again."],
+    ["app_server_unavailable", "The ChatGPT assistance runtime is unavailable. Reinstall the app if this continues."],
+    ["app_server_timeout", "The ChatGPT assistance runtime did not respond in time."],
+    ["app_server_protocol_error", "The ChatGPT assistance runtime returned an invalid response."],
+    ["provider_protocol_error", "ChatGPT sign-in returned an invalid response."]
   ]);
-  return messages.get(error?.code) ?? "Secure provider settings could not be updated.";
+  return messages.get(error?.code) ?? "ChatGPT connection settings could not be updated.";
 }
 
 function assistConsentError(error) {
   const messages = new Map([
-    ["provider_off", "Turn on OpenAI assistance in Settings before continuing."],
+    ["provider_off", "Turn on ChatGPT assistance in Settings before continuing."],
     ["provider_unavailable", "The selected assistance provider is unavailable."],
     ["invalid_session", "The assistance consent does not belong to the active meeting."],
     ["consent_version_mismatch", "Review the current data-sharing disclosure before continuing."]
@@ -1966,7 +2018,8 @@ if (!hasSingleInstanceLock) {
     shortcutRegistry?.destroy();
     shortcutRegistry = null;
     assistController?.cancel("session_reset");
-    providerController?.cancelRequest();
+    providerController?.destroy();
+    providerController = null;
     overlayController?.destroy();
     overlayController = null;
     trayController?.destroy();

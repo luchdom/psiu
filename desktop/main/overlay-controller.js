@@ -17,7 +17,7 @@ const MAX_SUGGESTION_CHARS = 4_000;
 const BOUNDS_WRITE_DELAY_MS = 300;
 const ELAPSED_TICK_MS = 1_000;
 const OPACITY_STEP = 0.05;
-const PROVIDER_DISCLOSURE = "OpenAI assistance uses meeting data only after explicit approval for the current meeting.";
+const PROVIDER_DISCLOSURE = "ChatGPT assistance uses meeting data only after explicit approval for the current meeting.";
 
 export class OverlayControllerError extends Error {
   constructor(code, message) {
@@ -437,7 +437,7 @@ export function createOverlayController({
   function setProviderStatus(value) {
     const input = value && typeof value === "object" && !Array.isArray(value) ? value : {};
     providerStatus = Object.freeze({
-      mode: input.mode === "openai" ? "openai" : "off",
+      mode: input.mode === "chatgpt" ? "chatgpt" : "off",
       configured: input.configured === true,
       consentGranted: input.consentGranted === true,
       inFlight: input.inFlight === true
@@ -720,10 +720,10 @@ function createProviderDto(status, assistState) {
           : "ready";
   const labels = {
     off: "Local transcript only",
-    setup_required: "OpenAI setup required",
-    approval_required: "OpenAI approval required",
-    working: "OpenAI is responding",
-    ready: "OpenAI ready"
+    setup_required: "ChatGPT setup required",
+    approval_required: "ChatGPT approval required",
+    working: "ChatGPT is responding",
+    ready: "ChatGPT ready"
   };
   return Object.freeze({ state, label: labels[state], disclosure: PROVIDER_DISCLOSURE });
 }

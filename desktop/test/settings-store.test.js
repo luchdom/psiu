@@ -26,7 +26,7 @@ test("settings sanitization uses the runtime catalog and preserves multilingual 
     translation: "en_to_pt_br",
     transcriptDirectory: "relative/transcripts",
     autoSave: true,
-    providerMode: "openai",
+    providerMode: "chatgpt",
     openAIModel: "gpt-5.6-luna",
     unknown: "discarded"
   }, { catalog }), {
@@ -38,8 +38,7 @@ test("settings sanitization uses the runtime catalog and preserves multilingual 
     autoSave: false,
     closeBehavior: "quit",
     minimizeToTray: false,
-    providerMode: "openai",
-    openAIModel: "gpt-5.6-luna"
+    providerMode: "chatgpt"
   });
   assert.deepEqual(sanitizeSettings({
     model: "removed-model",
@@ -93,7 +92,7 @@ test("settings save uses the user-data directory, strips unknown values, and lea
     autoSave: true,
     closeBehavior: "tray",
     minimizeToTray: true,
-    providerMode: "openai",
+    providerMode: "chatgpt",
     openAIModel: "gpt-5.6-luna",
     secret: "not persisted"
   });
@@ -107,8 +106,7 @@ test("settings save uses the user-data directory, strips unknown values, and lea
     autoSave: true,
     closeBehavior: "tray",
     minimizeToTray: true,
-    providerMode: "openai",
-    openAIModel: "gpt-5.6-luna"
+    providerMode: "chatgpt"
   });
   assert.deepEqual(await store.load(), saved);
   assert.deepEqual(

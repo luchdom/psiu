@@ -21,7 +21,9 @@ export function packagedResourceRelativePaths({
   return Object.freeze({
     resourceRoot,
     sidecar: `${resourceRoot}/sidecar/${executableName}`,
-    sbom: `${resourceRoot}/SBOM.cdx.json`
+    sbom: `${resourceRoot}/SBOM.cdx.json`,
+    codex: `${resourceRoot}/codex/${platform === "win32" ? "codex.exe" : "codex"}`,
+    codexManifest: `${resourceRoot}/codex/runtime-manifest.json`
   });
 }
 

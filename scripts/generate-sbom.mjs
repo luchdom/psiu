@@ -12,6 +12,10 @@ const inventory = JSON.parse(readFileSync(inventoryPath, "utf8"));
 validateInventory(inventory);
 
 const electronVersion = packageMetadata.devDependencies.electron;
+const codexVersion = packageMetadata.devDependencies?.["@openai/codex"];
+if (typeof codexVersion !== "string" || !/^\d+\.\d+\.\d+$/u.test(codexVersion)) {
+  throw new Error("The bundled Codex runtime must use an exact package version.");
+}
 const cpython = inventory.packagedRuntime.cpython;
 const runtimeComponents = [
   {
@@ -22,6 +26,16 @@ const runtimeComponents = [
     version: electronVersion,
     purl: `pkg:npm/electron@${electronVersion}`,
     scope: "required"
+  },
+  {
+    type: "application",
+    "bom-ref": `pkg:npm/%40openai/codex@${codexVersion}`,
+    group: "@openai",
+    name: "codex",
+    version: codexVersion,
+    purl: `pkg:npm/%40openai/codex@${codexVersion}`,
+    scope: "required",
+    licenses: [{ license: { id: "Apache-2.0" } }]
   },
   {
     type: "application",

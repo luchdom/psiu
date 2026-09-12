@@ -44,6 +44,6 @@ A cross-platform release claim requires all of the following to be reported sepa
 4. One-hour desktop capture/autosave soaks on each platform.
 5. Capture-client observations for Zoom, Meet, Teams, Webex, OBS, and screenshots.
 6. Focus, primary/secondary monitor, mixed-DPI, full-screen, sleep/resume, interruption, and crash/forced-exit recovery.
-7. Privacy cleanup confirmation with no screenshot, recording, transcript, credential, participant data, or raw provider payload stored in Git or Linear.
+7. Privacy cleanup confirmation with no screenshot, recording, transcript, authentication data, participant data, or raw provider payload stored in Git or Linear.
 
 Backend JSONL-sidecar soak evidence does not satisfy desktop capture, Electron UI, autosave, capture-exclusion, or macOS gates.

@@ -1596,32 +1596,24 @@ dialog::backdrop {
   background: var(--surface-subtle);
 }
 
-.provider-model-field {
+.provider-model-summary {
   display: grid;
-  gap: 6px;
+  gap: 4px;
 }
 
-.provider-model-field select {
-  min-height: 36px;
-  padding: 0 10px;
-  color: var(--text);
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
-.provider-credential-row {
+.provider-account-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
 }
 
-.provider-credential-row > div:first-child {
+.provider-account-row > div:first-child {
   min-width: 0;
 }
 
-.provider-credential-row strong,
+.provider-account-row strong,
+.provider-model-summary strong,
 .provider-disclosure strong {
   font-size: 12px;
 }

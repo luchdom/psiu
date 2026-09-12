@@ -1,12 +1,10 @@
 import { EventEmitter } from "node:events";
 import {
-  DEFAULT_OPENAI_MODEL_ID,
   DEFAULT_PROVIDER_MODE,
   PROVIDER_DISCLOSURE,
   PROVIDER_DISCLOSURE_VERSION,
   PROVIDER_LIMITS,
   assertAvailableProviderMode,
-  assertOpenAIModel,
   buildTranscriptContext,
   getProviderCatalog,
   normalizeAssistQuestion,
@@ -25,34 +23,31 @@ export class ProviderControllerError extends Error {
 
 export class ProviderController extends EventEmitter {
   constructor({
-    credentialStore,
-    openAIProvider,
+    chatGPTProvider,
     now = Date.now,
     setTimeoutFn = setTimeout,
     clearTimeoutFn = clearTimeout,
     contextBuilder = buildTranscriptContext
   } = {}) {
     super();
-    assertCredentialStore(credentialStore);
-    if (!openAIProvider || typeof openAIProvider.streamAssist !== "function") {
-      throw new TypeError("An OpenAI provider is required.");
-    }
+    assertChatGPTProvider(chatGPTProvider);
     if (typeof now !== "function" || typeof setTimeoutFn !== "function"
       || typeof clearTimeoutFn !== "function" || typeof contextBuilder !== "function") {
       throw new TypeError("Provider controller dependencies are invalid.");
     }
 
-    this.credentialStore = credentialStore;
-    this.openAIProvider = openAIProvider;
+    this.chatGPTProvider = chatGPTProvider;
     this.now = now;
     this.setTimeoutFn = setTimeoutFn;
     this.clearTimeoutFn = clearTimeoutFn;
     this.contextBuilder = contextBuilder;
     this.mode = DEFAULT_PROVIDER_MODE;
-    this.model = DEFAULT_OPENAI_MODEL_ID;
     this.session = null;
     this.operations = new Set();
     this.requestSequence = 0;
+    this.signOutFailed = false;
+    this.handleProviderStatusChanged = () => this.emit("status-changed");
+    this.chatGPTProvider.on("status-changed", this.handleProviderStatusChanged);
   }
 
   setMode(value) {
@@ -61,20 +56,13 @@ export class ProviderController extends EventEmitter {
     this.cancelRequest();
     this.mode = mode;
     if (this.session) this.session.consentVersion = null;
+    this.emit("status-changed");
     return this.mode;
   }
 
-  setModel(value) {
-    this.model = assertOpenAIModel(value);
-    return this.model;
-  }
-
-  configure({ mode = this.mode, model = this.model } = {}) {
-    const selectedMode = assertAvailableProviderMode(mode);
-    const selectedModel = assertOpenAIModel(model);
-    this.setMode(selectedMode);
-    this.setModel(selectedModel);
-    return Object.freeze({ mode: this.mode, model: this.model });
+  configure({ mode = this.mode } = {}) {
+    this.setMode(assertAvailableProviderMode(mode));
+    return Object.freeze({ mode: this.mode });
   }
 
   startSession(value) {
@@ -118,50 +106,75 @@ export class ProviderController extends EventEmitter {
     return hadConsent;
   }
 
-  async importCredential(value) {
-    await this.credentialStore.importKey(value);
-    return this.getStatus();
+  async connectAccount() {
+    if (this.mode !== "chatgpt") throw providerOffError();
+    return this.chatGPTProvider.startLogin();
   }
 
-  async revokeCredential() {
+  async cancelLogin() {
+    return this.chatGPTProvider.cancelLogin();
+  }
+
+  async disconnectAccount() {
     this.cancelRequest();
-    this.mode = "off";
     if (this.session) this.session.consentVersion = null;
-    const revoked = await this.credentialStore.revoke();
-    return Object.freeze({ revoked, mode: this.mode });
+    this.setMode("off");
+    this.signOutFailed = true;
+    try {
+      const disconnected = await this.chatGPTProvider.logout();
+      this.signOutFailed = false;
+      this.emit("status-changed");
+      return disconnected;
+    } catch (error) {
+      this.emit("status-changed");
+      throw error;
+    }
   }
 
   async getStatus() {
-    const [credentialState, encryptionAvailable] = await Promise.all([
-      this.credentialStore.getCredentialState(),
-      this.credentialStore.isEncryptionAvailable()
-    ]);
+    const remote = this.mode === "off"
+      ? Object.freeze({
+          runtimeState: "ready",
+          runtimeVersion: this.chatGPTProvider.runtimeVersion,
+          authState: this.signOutFailed ? "sign_out_failed" : "signed_out",
+          loginPending: false,
+          loginFailed: false,
+          planType: null,
+          model: null,
+          models: Object.freeze([])
+        })
+      : await this.chatGPTProvider.getStatus();
+    const configured = remote.authState === "signed_in" && remote.model !== null;
     return Object.freeze({
       mode: this.mode,
-      model: this.model,
-      credentialState,
-      configured: credentialState === "configured",
-      removable: credentialState !== "absent",
-      encryptionAvailable: encryptionAvailable === true,
+      model: remote.model,
+      configured,
+      removable: remote.authState === "signed_in"
+        || remote.authState === "wrong_method"
+        || remote.loginPending === true
+        || this.signOutFailed,
+      runtimeState: remote.runtimeState,
+      runtimeVersion: remote.runtimeVersion,
+      authState: remote.authState,
+      loginPending: remote.loginPending === true,
+      loginFailed: remote.loginFailed === true,
+      planType: remote.planType,
       sessionActive: this.session !== null,
       consentGranted: this.session?.consentVersion === PROVIDER_DISCLOSURE_VERSION,
       inFlight: this.operations.size > 0,
       disclosure: PROVIDER_DISCLOSURE,
-      catalog: getProviderCatalog()
+      catalog: Object.freeze({
+        ...getProviderCatalog(),
+        chatGPTModels: remote.models
+      })
     });
   }
 
-  async requestAssist({
-    sessionId,
-    contextSnapshot,
-    question,
-    signal,
-    onEvent = () => {}
-  } = {}) {
-    // This check intentionally precedes session/question/context/credential work.
-    // Provider Off therefore has a mechanically testable zero-network boundary.
+  async requestAssist({ sessionId, contextSnapshot, question, signal, onEvent = () => {} } = {}) {
+    // This check intentionally precedes session/question/context/runtime work.
+    // Provider Off therefore has a mechanically testable zero-provider boundary.
     if (this.mode === "off") throw providerOffError();
-    if (this.mode !== "openai") {
+    if (this.mode !== "chatgpt") {
       throw new ProviderControllerError(
         "provider_unavailable",
         "The selected assistance provider is unavailable."
@@ -241,13 +254,11 @@ export class ProviderController extends EventEmitter {
           "The meeting context is too large for an assistance request."
         );
       }
-      const apiKey = await this.credentialStore.decryptForRequest();
       throwIfOperationAborted(operation);
       if (this.session !== operation.session) throw abortedRequestError();
 
-      const result = await this.openAIProvider.streamAssist({
-        apiKey,
-        model: this.model,
+      const result = await this.chatGPTProvider.streamAssist({
+        model: null,
         question: normalizedQuestion,
         context,
         signal: operation.abortController.signal,
@@ -302,6 +313,13 @@ export class ProviderController extends EventEmitter {
     }
     return canceled;
   }
+
+  destroy() {
+    this.cancelRequest();
+    this.chatGPTProvider.off?.("status-changed", this.handleProviderStatusChanged);
+    this.chatGPTProvider.destroy();
+    this.removeAllListeners();
+  }
 }
 
 function normalizeProviderEvent(value) {
@@ -309,11 +327,7 @@ function normalizeProviderEvent(value) {
     return Object.freeze({ type: "delta", delta: value.delta });
   }
   if (value?.type === "completed" && typeof value.text === "string") {
-    return Object.freeze({
-      type: "completed",
-      text: value.text,
-      usage: normalizeUsage(value.usage)
-    });
+    return Object.freeze({ type: "completed", text: value.text, usage: normalizeUsage(value.usage) });
   }
   throw new ProviderControllerError(
     "provider_protocol_error",
@@ -340,22 +354,21 @@ function sanitizeProviderFailure(error) {
     ? error.code
     : null;
   const knownMessages = new Map([
-    ["credential_missing", "Add an OpenAI API key before requesting assistance."],
-    ["secure_storage_unavailable", "Secure credential storage is unavailable on this computer."],
-    ["credential_decryption_failed", "The saved OpenAI API key could not be unlocked."],
-    ["provider_authentication_failed", "OpenAI rejected the saved API key."],
-    ["provider_rate_limited", "OpenAI is rate limiting assistance requests."],
-    ["provider_unavailable", "OpenAI is temporarily unavailable."],
-    ["provider_network_error", "OpenAI could not be reached."],
+    ["chatgpt_sign_in_required", "Connect ChatGPT in Settings before requesting assistance."],
+    ["chatgpt_model_unavailable", "No compatible ChatGPT model is currently available for meeting assistance."],
+    ["app_server_unavailable", "The ChatGPT assistance runtime is unavailable."],
+    ["app_server_timeout", "The ChatGPT assistance runtime did not respond in time."],
+    ["app_server_protocol_error", "The ChatGPT assistance runtime returned an invalid response."],
+    ["app_server_request_failed", "The ChatGPT assistance runtime could not complete the request."],
+    ["provider_unavailable", "ChatGPT assistance is temporarily unavailable."],
     ["provider_request_aborted", "The assistance request was canceled."],
-    ["provider_redirect_rejected", "OpenAI returned an unexpected redirect."],
-    ["provider_response_too_large", "OpenAI returned more data than this request allows."],
-    ["provider_output_too_large", "OpenAI returned more text than this request allows."],
-    ["provider_protocol_error", "OpenAI returned an invalid streaming response."],
-    ["provider_incomplete_response", "OpenAI ended the response before it was complete."],
-    ["provider_request_failed", "OpenAI could not complete the assistance request."],
-    ["provider_request_rejected", "OpenAI rejected the assistance request."],
-    ["provider_stream_error", "OpenAI returned an unreadable streaming response."]
+    ["provider_tool_use_rejected", "ChatGPT attempted an operation that Meeting Transcriber does not allow."],
+    ["provider_response_too_large", "ChatGPT returned more data than this request allows."],
+    ["provider_output_too_large", "ChatGPT returned more text than this request allows."],
+    ["provider_protocol_error", "ChatGPT returned an invalid assistance response."],
+    ["provider_incomplete_response", "ChatGPT ended the response before it was complete."],
+    ["provider_request_failed", "ChatGPT could not complete the assistance request."],
+    ["provider_event_handler_failed", "The assistance response could not be delivered."]
   ]);
   if (knownCode && knownMessages.has(knownCode)) {
     return new ProviderControllerError(knownCode, knownMessages.get(knownCode), {
@@ -373,10 +386,7 @@ function throwIfOperationAborted(operation) {
 }
 
 function providerOffError() {
-  return new ProviderControllerError(
-    "provider_off",
-    "Meeting assistance is turned off."
-  );
+  return new ProviderControllerError("provider_off", "Meeting assistance is turned off.");
 }
 
 function invalidSessionError() {
@@ -387,23 +397,22 @@ function invalidSessionError() {
 }
 
 function abortedRequestError() {
-  return new ProviderControllerError(
-    "provider_request_aborted",
-    "The assistance request was canceled."
-  );
+  return new ProviderControllerError("provider_request_aborted", "The assistance request was canceled.");
 }
 
-function assertCredentialStore(value) {
+function assertChatGPTProvider(value) {
+  if (typeof value?.runtimeVersion !== "string" || value.runtimeVersion.length === 0) {
+    throw new TypeError("A ChatGPT provider is required.");
+  }
   for (const method of [
-    "isEncryptionAvailable",
-    "getConfigured",
-    "getCredentialState",
-    "importKey",
-    "decryptForRequest",
-    "revoke"
+    "on",
+    "getStatus",
+    "startLogin",
+    "cancelLogin",
+    "logout",
+    "streamAssist",
+    "destroy"
   ]) {
-    if (typeof value?.[method] !== "function") {
-      throw new TypeError("A provider credential store is required.");
-    }
+    if (typeof value?.[method] !== "function") throw new TypeError("A ChatGPT provider is required.");
   }
 }

@@ -79,8 +79,7 @@ test("settings IPC policy accepts only renderer-editable scalar fields", () => {
     closeBehavior: "tray",
     minimizeToTray: true,
     launchAtStartup: true,
-    providerMode: "openai",
-    openAIModel: "gpt-5.6-luna"
+    providerMode: "chatgpt"
   }, { catalog }), {
     model: "base.en",
     language: "en",
@@ -90,8 +89,7 @@ test("settings IPC policy accepts only renderer-editable scalar fields", () => {
     closeBehavior: "tray",
     minimizeToTray: true,
     launchAtStartup: true,
-    providerMode: "openai",
-    openAIModel: "gpt-5.6-luna"
+    providerMode: "chatgpt"
   });
 
   assert.throws(
@@ -122,11 +120,7 @@ test("settings IPC policy accepts only renderer-editable scalar fields", () => {
     () => validateRendererSettingsPatch({ providerMode: "local" }, { catalog }),
     /provider setting is invalid or unavailable/
   );
-  assert.throws(
-    () => validateRendererSettingsPatch({ openAIModel: "renderer-model" }, { catalog }),
-    /model setting is invalid/
-  );
-  for (const forbidden of ["apiKey", "providerEndpoint", "systemPrompt"]) {
+  for (const forbidden of ["apiKey", "openAIModel", "providerEndpoint", "systemPrompt"]) {
     assert.throws(
       () => validateRendererSettingsPatch({ [forbidden]: "renderer-controlled" }, { catalog }),
       /unsupported field/

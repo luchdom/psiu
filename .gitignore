@@ -5,6 +5,7 @@ release/
 build/sidecar/
 build/pyinstaller/
 build/compliance/
+build/codex-runtime/
 
 backend/.venv/
 .venv/

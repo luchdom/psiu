@@ -67,9 +67,10 @@ const FORBIDDEN_SOAK_CHANNELS = new Set([
   "meeting:debrief-clear",
   "meeting:debrief-generate",
   "meeting:debrief-save",
-  "meeting:provider-import-clipboard",
+  "meeting:provider-connect",
+  "meeting:provider-login-cancel",
   "meeting:provider-open-link",
-  "meeting:provider-revoke",
+  "meeting:provider-disconnect",
   "meeting:save",
   "meeting:settings-choose-directory",
   "meeting:settings-clear-directory",
@@ -1457,7 +1458,7 @@ export async function inspectDisposableRoot(value) {
         const extension = path.extname(entry.name).toLowerCase();
         if (AUDIO_EXTENSIONS.has(extension)) result.audio_artifact_count += 1;
         if (TRANSCRIPT_EXTENSIONS.has(extension)) result.transcript_artifact_count += 1;
-        if (["meeting-context-packs.json", "openai-credential.json"].includes(entry.name)) {
+        if (["meeting-context-packs.json"].includes(entry.name)) {
           result.context_artifact_count += 1;
         }
         if (await fileContainsCanary(absolute, DESKTOP_SOAK_CONTEXT_CANARY)) {
@@ -1711,8 +1712,7 @@ async function writeSyntheticSettings(userDataPath, transcriptDirectory) {
     autoSave: true,
     closeBehavior: "quit",
     minimizeToTray: false,
-    providerMode: "off",
-    openAIModel: "gpt-5.6-luna"
+    providerMode: "off"
   };
   await fs.writeFile(path.join(userDataPath, "settings.json"), `${JSON.stringify(settings)}\n`, {
     encoding: "utf8",

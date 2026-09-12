@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import test from "node:test";
 import { AssistController } from "../main/assist-controller.js";
 import { ProviderController } from "../main/provider-controller.js";
@@ -10,9 +11,7 @@ import {
 test("only dispatch-qualified Sends consume the session attempt budget", async () => {
   let currentTime = 10_000;
   let providerCalls = 0;
-  const credentialStore = createCredentialStore();
   const controller = readyProviderController({
-    credentialStore,
     sessionId: "meeting-accounting",
     now: () => currentTime,
     provider: {
@@ -25,7 +24,6 @@ test("only dispatch-qualified Sends consume the session attempt budget", async (
 
   await assert.rejects(providerRequest(controller, "wrong-meeting"), { code: "invalid_session" });
   assert.equal(controller.session.requestCount, 0);
-  assert.equal(credentialStore.decryptCalls, 0);
 
   controller.revokeConsent();
   await assert.rejects(providerRequest(controller, "meeting-accounting"), { code: "consent_required" });
@@ -48,13 +46,11 @@ test("only dispatch-qualified Sends consume the session attempt budget", async (
     signal: alreadyCanceled.signal
   }), { code: "provider_request_aborted" });
   assert.equal(controller.session.requestCount, 1, "a dispatched-but-canceled Send is one attempt");
-  assert.equal(credentialStore.decryptCalls, 0);
   assert.equal(providerCalls, 0);
 
   currentTime += PROVIDER_LIMITS.minRequestIntervalMs;
   await providerRequest(controller, "meeting-accounting");
   assert.equal(controller.session.requestCount, 2);
-  assert.equal(credentialStore.decryptCalls, 1);
   assert.equal(providerCalls, 1);
 
   await assert.rejects(providerRequest(controller, "meeting-accounting"), {
@@ -64,9 +60,7 @@ test("only dispatch-qualified Sends consume the session attempt budget", async (
   assert.equal(providerCalls, 1, "no request path retries the provider");
 });
 
-test("consent revocation cancels a decrypting request, suppresses late events, and preserves context", async () => {
-  let currentTime = 10_000;
-  const decrypt = deferred();
+test("consent revocation cancels the ChatGPT request, suppresses late events, and preserves context", async () => {
   const started = deferred();
   const providerResult = deferred();
   const delivered = [];
@@ -75,11 +69,8 @@ test("consent revocation cancels a decrypting request, suppresses late events, a
   let providerCalls = 0;
   let providerSignal;
   let emitProviderEvent;
-  const credentialStore = createCredentialStore({ decryptPromise: decrypt.promise });
   const controller = readyProviderController({
-    credentialStore,
     sessionId: "meeting-consent",
-    now: () => currentTime,
     provider: {
       streamAssist({ signal, onEvent }) {
         providerCalls += 1;
@@ -97,32 +88,12 @@ test("consent revocation cancels a decrypting request, suppresses late events, a
     question: "What should I say?",
     onEvent: (event) => delivered.push(event)
   });
-  assert.equal(controller.session.requestCount, 1);
-  assert.equal(controller.revokeConsent(), true);
-  assert.equal(controller.session.consentVersion, null);
-
-  decrypt.resolve("sk-race-test-1234567890");
-  await assert.rejects(pending, { code: "provider_request_aborted" });
-  assert.equal(providerCalls, 0, "revocation during credential decrypt reaches no transport");
-  assert.equal(delivered.length, 0);
-  assert.deepEqual(snapshot, before);
-
-  // Repeat at the transport boundary to prove a provider that ignores Abort
-  // cannot publish a late event or success after consent is revoked.
-  currentTime += PROVIDER_LIMITS.minRequestIntervalMs;
-  grant(controller, "meeting-consent");
-  const second = controller.requestAssist({
-    sessionId: "meeting-consent",
-    contextSnapshot: snapshot,
-    question: "What should I say?",
-    onEvent: (event) => delivered.push(event)
-  });
   await started.promise;
   assert.equal(controller.revokeConsent(), true);
   assert.equal(providerSignal.aborted, true);
   await emitProviderEvent({ type: "delta", delta: "LATE_PROVIDER_CANARY" });
   providerResult.resolve({ text: "LATE_PROVIDER_CANARY", usage: null });
-  await assert.rejects(second, { code: "provider_request_aborted" });
+  await assert.rejects(pending, { code: "provider_request_aborted" });
 
   const status = await controller.getStatus();
   assert.equal(status.consentGranted, false);
@@ -280,13 +251,12 @@ test("context advancement stays frozen while stop/restart suppresses every late 
   assert.equal(controller.getContextSnapshot().segments[0].text, "New meeting fact.");
 });
 
-function readyProviderController({ credentialStore, provider, sessionId, now = () => 10_000 }) {
+function readyProviderController({ provider, sessionId, now = () => 10_000 }) {
   const controller = new ProviderController({
-    credentialStore,
-    openAIProvider: provider,
+    chatGPTProvider: createChatGPTStub(provider),
     now
   });
-  controller.setMode("openai");
+  controller.setMode("chatgpt");
   controller.startSession(sessionId);
   grant(controller, sessionId);
   return controller;
@@ -344,20 +314,25 @@ function finalEvent({
   };
 }
 
-function createCredentialStore({ decryptPromise = null } = {}) {
-  return {
-    decryptCalls: 0,
-    async isEncryptionAvailable() { return true; },
-    async getConfigured() { return true; },
-    async getCredentialState() { return "configured"; },
-    async importKey() { return { configured: true }; },
-    async decryptForRequest() {
-      this.decryptCalls += 1;
-      if (decryptPromise) return decryptPromise;
-      return "sk-race-test-1234567890";
-    },
-    async revoke() { return true; }
-  };
+function createChatGPTStub(provider) {
+  const stub = new EventEmitter();
+  stub.runtimeVersion = "test";
+  stub.getStatus = async () => ({
+    runtimeState: "ready",
+    runtimeVersion: "test",
+    authState: "signed_in",
+    loginPending: false,
+    loginFailed: false,
+    planType: "plus",
+    model: { id: "test-model", label: "Test model", isDefault: true },
+    models: [{ id: "test-model", label: "Test model", isDefault: true }]
+  });
+  stub.startLogin = async () => ({ loginId: "login", authUrl: "https://auth.openai.com/" });
+  stub.cancelLogin = async () => false;
+  stub.logout = async () => true;
+  stub.streamAssist = provider.streamAssist.bind(provider);
+  stub.destroy = () => {};
+  return stub;
 }
 
 function grant(controller, sessionId) {

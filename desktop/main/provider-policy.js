@@ -1,9 +1,9 @@
-export const PROVIDER_DISCLOSURE_VERSION = "2026-08-29.v3";
+export const PROVIDER_DISCLOSURE_VERSION = "2026-09-11.v4";
 
 export const PROVIDER_DISCLOSURE = Object.freeze({
   version: PROVIDER_DISCLOSURE_VERSION,
-  title: "Share meeting context with OpenAI?",
-  summary: "Selecting OpenAI, choosing a meeting profile, editing private context, or importing a key sends nothing. Each Send shares only your question, the shown built-in profile, the private context packs you selected for this meeting, and finalized transcript text with anonymous speaker labels and timestamps. Audio, draft transcript text, translations, unselected packs, and manual speaker names are never sent. Your API key stays out of the renderer and context pack; the main process uses it only to authenticate this OpenAI HTTPS request. OpenAI API usage may be billed separately.",
+  title: "Share meeting context with ChatGPT?",
+  summary: "Connecting ChatGPT, choosing a meeting profile, or editing private context sends no meeting content. Each Send shares only your question, the shown built-in profile, the private context packs you selected for this meeting, and finalized transcript text with anonymous speaker labels and timestamps. Audio, draft transcript text, translations, unselected packs, and manual speaker names are never sent. Codex manages ChatGPT sign-in and token refresh outside the renderer, and usage counts against the connected ChatGPT plan instead of a separately billed API key.",
   links: Object.freeze([
     Object.freeze({ id: "privacy", label: "Privacy" }),
     Object.freeze({ id: "data-controls", label: "Data controls" }),
@@ -13,24 +13,18 @@ export const PROVIDER_DISCLOSURE = Object.freeze({
 
 export const PROVIDER_EXTERNAL_LINKS = Object.freeze({
   privacy: "https://openai.com/policies/privacy-policy/",
-  "data-controls": "https://developers.openai.com/api/docs/guides/your-data",
-  usage: "https://platform.openai.com/usage"
+  "data-controls": "https://help.openai.com/en/articles/7730893-data-controls-faq",
+  usage: "https://learn.chatgpt.com/docs/pricing"
 });
 
-export const PROVIDER_MODES = Object.freeze(["off", "openai", "local"]);
-export const AVAILABLE_PROVIDER_MODES = Object.freeze(["off", "openai"]);
+export const PROVIDER_MODES = Object.freeze(["off", "chatgpt", "local"]);
+export const AVAILABLE_PROVIDER_MODES = Object.freeze(["off", "chatgpt"]);
 export const DEFAULT_PROVIDER_MODE = "off";
-
-export const OPENAI_RESPONSES_ENDPOINT = "https://api.openai.com/v1/responses";
-export const OPENAI_MODEL_IDS = Object.freeze(["gpt-5.6-luna"]);
-export const DEFAULT_OPENAI_MODEL_ID = "gpt-5.6-luna";
 
 export const PROVIDER_LIMITS = Object.freeze({
   maxContextBytes: 65_536,
   maxQuestionBytes: 4_000,
-  maxResponseBytes: 262_144,
   maxOutputTextBytes: 32_768,
-  maxOutputTokens: 512,
   requestTimeoutMs: 20_000,
   minRequestIntervalMs: 5_000,
   maxRequestsPerSession: 6,
@@ -44,7 +38,6 @@ export const PROVIDER_LIMITS = Object.freeze({
 
 const MODE_SET = new Set(PROVIDER_MODES);
 const AVAILABLE_MODE_SET = new Set(AVAILABLE_PROVIDER_MODES);
-const MODEL_SET = new Set(OPENAI_MODEL_IDS);
 
 export class ProviderPolicyError extends Error {
   constructor(code, message) {
@@ -57,16 +50,11 @@ export class ProviderPolicyError extends Error {
 export function getProviderCatalog() {
   return Object.freeze({
     defaultMode: DEFAULT_PROVIDER_MODE,
-    defaultOpenAIModel: DEFAULT_OPENAI_MODEL_ID,
     modes: Object.freeze([
       Object.freeze({ id: "off", label: "Off", available: true }),
-      Object.freeze({ id: "openai", label: "OpenAI API", available: true }),
+      Object.freeze({ id: "chatgpt", label: "ChatGPT", available: true }),
       Object.freeze({ id: "local", label: "Local model", available: false })
     ]),
-    openAIModels: Object.freeze(OPENAI_MODEL_IDS.map((id) => Object.freeze({
-      id,
-      label: id === DEFAULT_OPENAI_MODEL_ID ? "GPT-5.6 Luna" : id
-    }))),
     disclosure: PROVIDER_DISCLOSURE,
     limits: PROVIDER_LIMITS
   });
@@ -77,10 +65,7 @@ export function sanitizeStoredProviderSettings(value) {
   const mode = AVAILABLE_MODE_SET.has(input.providerMode)
     ? input.providerMode
     : DEFAULT_PROVIDER_MODE;
-  const model = MODEL_SET.has(input.openAIModel)
-    ? input.openAIModel
-    : DEFAULT_OPENAI_MODEL_ID;
-  return Object.freeze({ providerMode: mode, openAIModel: model });
+  return Object.freeze({ providerMode: mode });
 }
 
 export function assertAvailableProviderMode(value) {
@@ -89,13 +74,6 @@ export function assertAvailableProviderMode(value) {
   }
   if (!AVAILABLE_MODE_SET.has(value)) {
     throw new ProviderPolicyError("provider_unavailable", "The selected assistance provider is not available yet.");
-  }
-  return value;
-}
-
-export function assertOpenAIModel(value) {
-  if (!MODEL_SET.has(value)) {
-    throw new ProviderPolicyError("invalid_provider_model", "The selected assistance model is invalid.");
   }
   return value;
 }

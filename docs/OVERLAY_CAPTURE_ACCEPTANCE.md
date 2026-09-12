@@ -20,7 +20,7 @@ The fixture exercises Electron and the operating system directly. Production pol
 - Current desktop versions of OBS, Zoom, Teams, and Webex, plus a supported Chrome or Edge build for Google Meet.
 - A second synthetic meeting participant or separate test device for recipient-view checks.
 - A primary monitor and, for a complete gate, a second monitor with a different scale/DPI.
-- No work meeting, real transcript, real account context, API key, participant name, or confidential screen content visible.
+- No work meeting, real transcript, real account context, login URL/token, participant name, or confidential screen content visible.
 
 Use disposable test rooms. Disable cloud recording before starting. The harness never makes a screenshot or recording itself.
 

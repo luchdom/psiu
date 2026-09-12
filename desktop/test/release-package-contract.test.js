@@ -21,7 +21,9 @@ test("packaged resource discovery derives one exact supported package root", () 
   assert.deepEqual(windows, {
     resourceRoot: "win-unpacked/resources",
     sidecar: "win-unpacked/resources/sidecar/meeting-transcriber-sidecar.exe",
-    sbom: "win-unpacked/resources/SBOM.cdx.json"
+    sbom: "win-unpacked/resources/SBOM.cdx.json",
+    codex: "win-unpacked/resources/codex/codex.exe",
+    codexManifest: "win-unpacked/resources/codex/runtime-manifest.json"
   });
 
   const macArm = packagedResourceRelativePaths({
@@ -33,7 +35,9 @@ test("packaged resource discovery derives one exact supported package root", () 
   assert.deepEqual(macArm, {
     resourceRoot: "mac-arm64/Meeting Transcriber.app/Contents/Resources",
     sidecar: "mac-arm64/Meeting Transcriber.app/Contents/Resources/sidecar/meeting-transcriber-sidecar",
-    sbom: "mac-arm64/Meeting Transcriber.app/Contents/Resources/SBOM.cdx.json"
+    sbom: "mac-arm64/Meeting Transcriber.app/Contents/Resources/SBOM.cdx.json",
+    codex: "mac-arm64/Meeting Transcriber.app/Contents/Resources/codex/codex",
+    codexManifest: "mac-arm64/Meeting Transcriber.app/Contents/Resources/codex/runtime-manifest.json"
   });
   assert.equal(
     packagedResourceRelativePaths({
@@ -69,7 +73,16 @@ test("packaged resource discovery derives one exact supported package root", () 
     /safe path segment/
   );
 
-  const acceptedPaths = new Set([windows.sidecar, windows.sbom, macArm.sidecar, macArm.sbom]);
+  const acceptedPaths = new Set([
+    windows.sidecar,
+    windows.sbom,
+    windows.codex,
+    windows.codexManifest,
+    macArm.sidecar,
+    macArm.sbom,
+    macArm.codex,
+    macArm.codexManifest
+  ]);
   for (const invalidPath of [
     "mac-arm64/not-an-app/Contents/Resources/sidecar/meeting-transcriber-sidecar",
     "mac-arm64/Meeting Transcriber.app/Contents/Frameworks/Helper.app/Contents/Resources/SBOM.cdx.json",
@@ -84,7 +97,9 @@ test("desktop packages the standalone runtime, SBOM, and notices", async () => {
   const packageMetadata = JSON.parse(await readFile(new URL("package.json", repositoryUrl), "utf8"));
   const resources = packageMetadata.build.extraResources;
 
-  assert.equal(packageMetadata.version, "0.10.1");
+  assert.equal(packageMetadata.version, "0.11.0");
+  assert.equal(packageMetadata.dependencies?.["@openai/codex"], undefined);
+  assert.equal(packageMetadata.devDependencies["@openai/codex"], "0.144.5");
   assert.equal(
     resources.some(({ from, to }) => (
       from === "build/sidecar/meeting-transcriber-sidecar" && to === "sidecar"
@@ -103,6 +118,15 @@ test("desktop packages the standalone runtime, SBOM, and notices", async () => {
     )),
     true
   );
+  assert.equal(
+    resources.some(({ from, to, filter }) => (
+      from === "build/codex-runtime"
+      && to === "codex"
+      && filter.includes("runtime-manifest.json")
+    )),
+    true
+  );
+  assert.match(packageMetadata.scripts["prepare:distribution"], /prepare:codex/);
   assert.match(packageMetadata.scripts.pack, /prepare:distribution/);
   assert.match(packageMetadata.scripts.pack, /--packaged/);
   assert.match(packageMetadata.scripts["dist:signed"], /^pnpm run preflight:signing/);
@@ -265,11 +289,15 @@ test("the SBOM separates observed runtime components from build tooling", async 
   assert.match(inspectionScript, /"pyinstaller"/);
   assert.match(sbomScript, /metadata:[\s\S]*tools:\s*\{ components: buildTools \}/);
   assert.match(sbomScript, /pkg:generic\/cpython@/);
+  assert.match(sbomScript, /pkg:npm\/%40openai\/codex@/);
   assert.doesNotMatch(sbomScript, /python-packages\.json/);
   assert.match(verifier, /runtimeNames\.has\("pyinstaller"\)/);
   assert.match(verifier, /does not identify embedded CPython as required runtime/);
   assert.match(verifier, /packagedResourceRelativePaths/);
   assert.match(verifier, /relativePaths\.sidecar\.split\("\/"\)/);
   assert.match(verifier, /relativePaths\.sbom\.split\("\/"\)/);
+  assert.match(verifier, /relativePaths\.codex\.split\("\/"\)/);
+  assert.match(verifier, /unexpected duplicate Codex npm runtime/);
+  assert.match(verifier, /pinned Codex executable as required runtime/);
   assert.doesNotMatch(verifier, /findFiles|readdirSync/);
 });

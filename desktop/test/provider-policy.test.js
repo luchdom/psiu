@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  DEFAULT_OPENAI_MODEL_ID,
   DEFAULT_PROVIDER_MODE,
-  OPENAI_MODEL_IDS,
   PROVIDER_LIMITS,
   PROVIDER_DISCLOSURE,
   assertAvailableProviderMode,
-  assertOpenAIModel,
   buildTranscriptContext,
   getProviderCatalog,
   normalizeAssistQuestion,
@@ -22,7 +19,7 @@ test("provider policy defaults to Off and represents the future local mode as un
   assert.equal(catalog.defaultMode, "off");
   assert.deepEqual(catalog.modes.map(({ id, available }) => [id, available]), [
     ["off", true],
-    ["openai", true],
+    ["chatgpt", true],
     ["local", false]
   ]);
   assert.throws(() => assertAvailableProviderMode("local"), { code: "provider_unavailable" });
@@ -30,10 +27,11 @@ test("provider policy defaults to Off and represents the future local mode as un
 });
 
 test("provider disclosure and external navigation use fixed main-owned values", () => {
-  assert.match(PROVIDER_DISCLOSURE.summary, /Selecting OpenAI, choosing a meeting profile, editing private context, or importing a key sends nothing\./);
+  assert.match(PROVIDER_DISCLOSURE.summary, /Connecting ChatGPT, choosing a meeting profile, or editing private context sends no meeting content\./);
   assert.match(PROVIDER_DISCLOSURE.summary, /question.*shown built-in profile.*private context packs.*finalized transcript text.*anonymous speaker labels and timestamps/i);
   assert.match(PROVIDER_DISCLOSURE.summary, /Audio, draft transcript text, translations, unselected packs, and manual speaker names are never sent\./);
-  assert.match(PROVIDER_DISCLOSURE.summary, /API key stays out of the renderer and context pack.*authenticate this OpenAI HTTPS request/i);
+  assert.match(PROVIDER_DISCLOSURE.summary, /Codex manages ChatGPT sign-in and token refresh outside the renderer/i);
+  assert.match(PROVIDER_DISCLOSURE.summary, /connected ChatGPT plan instead of a separately billed API key/i);
   assert.deepEqual(PROVIDER_DISCLOSURE.links.map(({ id }) => id), [
     "privacy",
     "data-controls",
@@ -41,7 +39,7 @@ test("provider disclosure and external navigation use fixed main-owned values", 
   ]);
   assert.equal(
     resolveProviderExternalLink("data-controls"),
-    "https://developers.openai.com/api/docs/guides/your-data"
+    "https://help.openai.com/en/articles/7730893-data-controls-faq"
   );
   assert.throws(() => resolveProviderExternalLink("https://attacker.example"), {
     code: "invalid_provider_link"
@@ -90,21 +88,15 @@ test("provider accepts only an exact deeply frozen canonical context snapshot", 
   }), { code: "invalid_session" });
 });
 
-test("provider policy accepts only the immutable current OpenAI model allowlist", () => {
-  assert.deepEqual(OPENAI_MODEL_IDS, ["gpt-5.6-luna"]);
-  assert.equal(assertOpenAIModel(DEFAULT_OPENAI_MODEL_ID), "gpt-5.6-luna");
-  assert.throws(() => assertOpenAIModel("gpt-4o"), { code: "invalid_provider_model" });
+test("provider policy stores only Off or ChatGPT and safely disables the legacy API mode", () => {
   assert.deepEqual(sanitizeStoredProviderSettings({
-    providerMode: "openai",
+    providerMode: "chatgpt",
     openAIModel: "renderer-controlled"
   }), {
-    providerMode: "openai",
-    openAIModel: "gpt-5.6-luna"
+    providerMode: "chatgpt"
   });
-  assert.deepEqual(sanitizeStoredProviderSettings({ providerMode: "local" }), {
-    providerMode: "off",
-    openAIModel: "gpt-5.6-luna"
-  });
+  assert.deepEqual(sanitizeStoredProviderSettings({ providerMode: "openai" }), { providerMode: "off" });
+  assert.deepEqual(sanitizeStoredProviderSettings({ providerMode: "local" }), { providerMode: "off" });
 });
 
 test("questions and finalized transcript context are UTF-8 bounded", () => {

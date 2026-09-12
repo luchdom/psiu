@@ -1,20 +1,28 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { packagedResourceRelativePaths } from "./packaged-resource-layout.mjs";
+import { CODEX_RUNTIME_VERSION } from "../desktop/main/codex-runtime.js";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const executableName = process.platform === "win32"
   ? "meeting-transcriber-sidecar.exe"
   : "meeting-transcriber-sidecar";
 const sidecarDirectory = path.join(repositoryRoot, "build", "sidecar", "meeting-transcriber-sidecar");
+const codexExecutableName = process.platform === "win32" ? "codex.exe" : "codex";
+const codexDirectory = path.join(repositoryRoot, "build", "codex-runtime");
+const codexExecutable = path.join(codexDirectory, codexExecutableName);
+const codexManifest = path.join(codexDirectory, "runtime-manifest.json");
 const expected = [
   path.join(sidecarDirectory, executableName),
   path.join(repositoryRoot, "build", "compliance", "runtime-inventory.json"),
   path.join(repositoryRoot, "build", "compliance", "SBOM.cdx.json"),
-  path.join(repositoryRoot, "THIRD_PARTY_NOTICES.md")
+  path.join(repositoryRoot, "THIRD_PARTY_NOTICES.md"),
+  codexExecutable,
+  codexManifest
 ];
 for (const candidate of expected) {
   if (!existsSync(candidate)) throw new Error(`Missing distribution input: ${path.basename(candidate)}`);
@@ -23,6 +31,7 @@ const inventory = JSON.parse(readFileSync(expected[1], "utf8"));
 const bom = JSON.parse(readFileSync(expected[2], "utf8"));
 verifyInventory(inventory, sidecarDirectory);
 verifyBom(bom, inventory);
+verifyCodexRuntime(codexExecutable, codexManifest);
 const probe = spawnSync(expected[0], ["--setup-probe"], {
   cwd: repositoryRoot,
   encoding: "utf8",
@@ -42,7 +51,7 @@ if (probe.status !== 0 || !probe.stdout.includes("__MEETING_TRANSCRIBER_SETUP_V1
   throw new Error("The standalone runtime probe failed.");
 }
 if (process.argv.includes("--packaged")) verifyPackagedResources();
-process.stdout.write("Standalone runtime inventory, SBOM, and notices verified.\n");
+process.stdout.write("Standalone transcription and pinned ChatGPT runtimes, SBOM, and notices verified.\n");
 
 function verifyPackagedResources() {
   const distributionRoot = path.join(repositoryRoot, "dist");
@@ -58,11 +67,28 @@ function verifyPackagedResources() {
   });
   const packagedSidecar = path.join(distributionRoot, ...relativePaths.sidecar.split("/"));
   const packagedSbom = path.join(distributionRoot, ...relativePaths.sbom.split("/"));
+  const packagedCodex = path.join(distributionRoot, ...relativePaths.codex.split("/"));
+  const packagedCodexManifest = path.join(
+    distributionRoot,
+    ...relativePaths.codexManifest.split("/")
+  );
+  const unexpectedCodexModuleDirectory = path.join(
+    distributionRoot,
+    ...relativePaths.resourceRoot.split("/"),
+    "app.asar.unpacked",
+    "node_modules",
+    "@openai"
+  );
   if (
     !isPlainFileUnder(distributionRoot, packagedSidecar)
     || !isPlainFileUnder(distributionRoot, packagedSbom)
+    || !isPlainFileUnder(distributionRoot, packagedCodex)
+    || !isPlainFileUnder(distributionRoot, packagedCodexManifest)
   ) {
-    throw new Error("The packaged app is missing its standalone runtime or SBOM.");
+    throw new Error("The packaged app is missing a required runtime or SBOM.");
+  }
+  if (existsSync(unexpectedCodexModuleDirectory)) {
+    throw new Error("The packaged app contains an unexpected duplicate Codex npm runtime.");
   }
   const packagedProbe = spawnSync(packagedSidecar, ["--setup-probe"], {
     cwd: path.dirname(packagedSidecar),
@@ -76,6 +102,37 @@ function verifyPackagedResources() {
     throw new Error("The packaged standalone runtime probe failed.");
   }
   verifyBom(JSON.parse(readFileSync(packagedSbom, "utf8")), inventory);
+  verifyCodexRuntime(packagedCodex, packagedCodexManifest);
+}
+
+function verifyCodexRuntime(executablePath, manifestPath) {
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const digest = createHash("sha256").update(readFileSync(executablePath)).digest("hex");
+  if (manifest?.schemaVersion !== 1
+    || manifest?.name !== "@openai/codex"
+    || manifest?.version !== CODEX_RUNTIME_VERSION
+    || manifest?.target !== `${process.platform}-${process.arch}`
+    || manifest?.executable !== codexExecutableName
+    || manifest?.sha256 !== digest) {
+    throw new Error("The pinned Codex runtime manifest is invalid.");
+  }
+  const versionProbe = spawnSync(executablePath, ["--version"], {
+    cwd: path.dirname(executablePath),
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH ?? "",
+      SystemRoot: process.env.SystemRoot,
+      HOME: process.env.HOME,
+      USERPROFILE: process.env.USERPROFILE
+    },
+    timeout: 10_000,
+    windowsHide: true,
+    shell: false
+  });
+  if (versionProbe.status !== 0
+    || versionProbe.stdout.trim() !== `codex-cli ${CODEX_RUNTIME_VERSION}`) {
+    throw new Error("The pinned Codex runtime version probe failed.");
+  }
 }
 
 function verifyInventory(value, runtimeRoot) {
@@ -122,6 +179,10 @@ function verifyBom(value, sourceInventory) {
   const cpythonReference = `pkg:generic/cpython@${sourceInventory.packagedRuntime.cpython.version}`;
   if (!requiredReferences.has(cpythonReference)) {
     throw new Error("The release SBOM does not identify embedded CPython as required runtime.");
+  }
+  const codexReference = `pkg:npm/%40openai/codex@${CODEX_RUNTIME_VERSION}`;
+  if (!requiredReferences.has(codexReference)) {
+    throw new Error("The release SBOM does not identify the pinned Codex executable as required runtime.");
   }
   const buildToolNames = new Set(
     (value.metadata?.tools?.components ?? []).map(({ name }) => normalizeName(name))

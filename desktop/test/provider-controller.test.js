@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import test from "node:test";
 import { ProviderController } from "../main/provider-controller.js";
 import {
@@ -6,13 +7,11 @@ import {
   PROVIDER_LIMITS
 } from "../main/provider-policy.js";
 
-test("Provider Off short-circuits before context, credential, and transport work", async () => {
+test("Provider Off short-circuits before context or ChatGPT runtime work", async () => {
   let contextCalls = 0;
-  const credentialStore = createCredentialStore();
-  const transport = createSuccessfulProvider();
+  const chatGPT = createChatGPTProvider();
   const controller = new ProviderController({
-    credentialStore,
-    openAIProvider: transport.provider,
+    chatGPTProvider: chatGPT,
     contextBuilder: () => {
       contextCalls += 1;
       return "[]";
@@ -21,15 +20,14 @@ test("Provider Off short-circuits before context, credential, and transport work
 
   await assert.rejects(controller.requestAssist({}), { code: "provider_off" });
   assert.equal(contextCalls, 0);
-  assert.equal(credentialStore.decryptCalls, 0);
-  assert.equal(transport.calls, 0);
+  assert.equal(chatGPT.streamCalls, 0);
+  assert.equal(chatGPT.statusCalls, 0);
 });
 
-test("consent is exact, per-session, and reset on new session, Off, stop, and revoke", async () => {
-  const credentialStore = createCredentialStore();
-  const transport = createSuccessfulProvider();
-  const controller = new ProviderController({ credentialStore, openAIProvider: transport.provider });
-  controller.setMode("openai");
+test("consent is exact, per-session, and reset on session, mode, stop, and sign-out changes", async () => {
+  const chatGPT = createChatGPTProvider();
+  const controller = new ProviderController({ chatGPTProvider: chatGPT });
+  controller.setMode("chatgpt");
   controller.startSession("meeting-one");
 
   await assert.rejects(request(controller, "meeting-one"), { code: "consent_required" });
@@ -44,7 +42,7 @@ test("consent is exact, per-session, and reset on new session, Off, stop, and re
   await assert.rejects(request(controller, "meeting-two"), { code: "consent_required" });
   grant(controller, "meeting-two");
   controller.setMode("off");
-  controller.setMode("openai");
+  controller.setMode("chatgpt");
   await assert.rejects(request(controller, "meeting-two"), { code: "consent_required" });
 
   grant(controller, "meeting-two");
@@ -53,19 +51,18 @@ test("consent is exact, per-session, and reset on new session, Off, stop, and re
   await assert.rejects(request(controller, "meeting-three"), { code: "consent_required" });
 
   grant(controller, "meeting-three");
-  const revoked = await controller.revokeCredential();
-  assert.deepEqual(revoked, { revoked: true, mode: "off" });
-  assert.equal(credentialStore.revokeCalls, 1);
-  controller.setMode("openai");
-  await assert.rejects(request(controller, "meeting-three"), { code: "consent_required" });
+  assert.equal(await controller.disconnectAccount(), true);
+  assert.equal(chatGPT.logoutCalls, 1);
+  await assert.rejects(request(controller, "meeting-three"), { code: "provider_off" });
 });
 
-test("controller forwards normalized session/revision events without exposing credentials", async () => {
-  const credentialStore = createCredentialStore();
+test("controller forwards normalized request identity without exposing account secrets", async () => {
   const delivered = [];
-  const provider = {
-    async streamAssist({ apiKey, onEvent }) {
-      assert.equal(apiKey, credentialStore.privateKey);
+  const chatGPT = createChatGPTProvider({
+    privateToken: "PRIVATE_CHATGPT_TOKEN_CANARY",
+    async streamAssist({ model, onEvent }) {
+      this.streamCalls += 1;
+      assert.equal(model, null, "model selection belongs to the ChatGPT provider");
       await onEvent({ type: "delta", delta: "Use " });
       await onEvent({
         type: "completed",
@@ -77,11 +74,8 @@ test("controller forwards normalized session/revision events without exposing cr
         usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 }
       };
     }
-  };
-  const controller = new ProviderController({ credentialStore, openAIProvider: provider });
-  controller.setMode("openai");
-  controller.startSession("meeting-events");
-  grant(controller, "meeting-events");
+  });
+  const controller = readyController({ chatGPT, sessionId: "meeting-events" });
 
   const result = await controller.requestAssist({
     sessionId: "meeting-events",
@@ -91,62 +85,78 @@ test("controller forwards normalized session/revision events without exposing cr
   });
   assert.equal(result.text, "Use the Friday example.");
   assert.equal(result.revision, 1);
-  assert.equal(JSON.stringify(result).includes(credentialStore.privateKey), false);
+  assert.equal(JSON.stringify(result).includes(chatGPT.privateToken), false);
   assert.deepEqual(delivered.map(({ type, sessionId, revision }) => ({ type, sessionId, revision })), [
     { type: "delta", sessionId: "meeting-events", revision: 1 },
     { type: "completed", sessionId: "meeting-events", revision: 1 }
   ]);
   const status = await controller.getStatus();
-  assert.equal(JSON.stringify(status).includes(credentialStore.privateKey), false);
-  assert.equal(status.credentialState, "configured");
+  assert.equal(JSON.stringify(status).includes(chatGPT.privateToken), false);
+  assert.equal(status.authState, "signed_in");
+  assert.equal(status.configured, true);
   assert.equal(status.removable, true);
   assert.equal(status.inFlight, false);
 });
 
-test("controller exposes invalid credential artifacts as removable without raw details", async () => {
-  const credentialStore = createCredentialStore();
-  credentialStore.getCredentialState = async () => "invalid";
-  const controller = new ProviderController({
-    credentialStore,
-    openAIProvider: createSuccessfulProvider().provider
+test("controller projects wrong-method state as removable without account identity", async () => {
+  const chatGPT = createChatGPTProvider({
+    status: createStatus({ authState: "wrong_method", model: null, models: [] })
   });
+  const controller = new ProviderController({ chatGPTProvider: chatGPT });
+  controller.setMode("chatgpt");
 
   const status = await controller.getStatus();
-  assert.equal(status.credentialState, "invalid");
+  assert.equal(status.authState, "wrong_method");
   assert.equal(status.configured, false);
   assert.equal(status.removable, true);
-  assert.equal(JSON.stringify(status).includes("path"), false);
+  assert.equal(JSON.stringify(status).includes("email"), false);
+  assert.equal(JSON.stringify(status).includes("accountId"), false);
 });
 
-test("controller preserves the sanitized cleanup-required credential result", async () => {
-  const credentialStore = createCredentialStore();
-  credentialStore.importKey = async () => {
-    throw Object.assign(
-      new Error("Remove the saved OpenAI API key before importing another key."),
-      { code: "credential_cleanup_required" }
-    );
-  };
-  const transport = createSuccessfulProvider();
-  const controller = new ProviderController({
-    credentialStore,
-    openAIProvider: transport.provider
-  });
+test("browser sign-in controls stay main-owned and status notifications are forwarded", async () => {
+  const chatGPT = createChatGPTProvider();
+  const controller = new ProviderController({ chatGPTProvider: chatGPT });
+  controller.setMode("chatgpt");
+  let notifications = 0;
+  controller.on("status-changed", () => { notifications += 1; });
 
-  const error = await controller.importCredential("sk-replacement-test-1234567890")
-    .catch((failure) => failure);
-  assert.equal(error.code, "credential_cleanup_required");
-  assert.equal(error.message, "Remove the saved OpenAI API key before importing another key.");
-  assert.equal(credentialStore.decryptCalls, 0);
-  assert.equal(transport.calls, 0);
+  assert.deepEqual(await controller.connectAccount(), {
+    loginId: "login-1",
+    authUrl: "https://auth.openai.com/authorize?opaque=1"
+  });
+  chatGPT.emit("status-changed");
+  assert.equal(notifications, 1);
+  assert.equal(await controller.cancelLogin(), true);
+  assert.equal(chatGPT.cancelLoginCalls, 1);
+});
+
+test("sign-out failure still turns assistance Off and remains retryable", async () => {
+  const chatGPT = createChatGPTProvider();
+  chatGPT.logout = async () => {
+    chatGPT.logoutCalls += 1;
+    throw Object.assign(new Error("private keyring detail"), { code: "chatgpt_logout_failed" });
+  };
+  const controller = new ProviderController({ chatGPTProvider: chatGPT });
+  controller.setMode("chatgpt");
+  controller.startSession("meeting-signout");
+  grant(controller, "meeting-signout");
+
+  await assert.rejects(controller.disconnectAccount(), { code: "chatgpt_logout_failed" });
+  const status = await controller.getStatus();
+  assert.equal(status.mode, "off");
+  assert.equal(status.authState, "sign_out_failed");
+  assert.equal(status.removable, true);
+  assert.equal(status.consentGranted, false);
+  assert.equal(chatGPT.statusCalls, 0, "Off status must not restart the provider runtime");
 });
 
 test("controller transport supports outer cancellation without retry", async () => {
-  const credentialStore = createCredentialStore();
   let providerCalls = 0;
   let startedResolve;
   const started = new Promise((resolve) => { startedResolve = resolve; });
-  const provider = {
+  const chatGPT = createChatGPTProvider({
     streamAssist({ signal }) {
+      this.streamCalls += 1;
       providerCalls += 1;
       startedResolve();
       return new Promise((_resolve, reject) => {
@@ -157,8 +167,8 @@ test("controller transport supports outer cancellation without retry", async () 
         }, { once: true });
       });
     }
-  };
-  const controller = readyController({ credentialStore, provider, sessionId: "meeting-busy" });
+  });
+  const controller = readyController({ chatGPT, sessionId: "meeting-busy" });
 
   const first = request(controller, "meeting-busy");
   await started;
@@ -168,20 +178,18 @@ test("controller transport supports outer cancellation without retry", async () 
   assert.equal(controller.cancelRequest(), false);
 });
 
-test("controller enforces time, rate, and six-request session caps with no retries", async () => {
+test("controller enforces timeout, rate, and six-request session caps with no retries", async () => {
   let currentTime = 1_000;
   let timeoutCallback;
-  const credentialStore = createCredentialStore();
-  const hangingProvider = {
-    streamAssist({ signal }) {
-      return new Promise((_resolve, reject) => {
-        signal.addEventListener("abort", () => reject(new Error("ignored")), { once: true });
-      });
-    }
-  };
   const timingController = readyController({
-    credentialStore,
-    provider: hangingProvider,
+    chatGPT: createChatGPTProvider({
+      streamAssist({ signal }) {
+        this.streamCalls += 1;
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(new Error("ignored")), { once: true });
+        });
+      }
+    }),
     sessionId: "meeting-timeout",
     now: () => currentTime,
     setTimeoutFn: (callback, milliseconds) => {
@@ -196,13 +204,8 @@ test("controller enforces time, rate, and six-request session caps with no retri
   timeoutCallback();
   await assert.rejects(timed, { code: "provider_timeout" });
 
-  const transport = createSuccessfulProvider();
-  const capped = readyController({
-    credentialStore: createCredentialStore(),
-    provider: transport.provider,
-    sessionId: "meeting-capped",
-    now: () => currentTime
-  });
+  const chatGPT = createChatGPTProvider();
+  const capped = readyController({ chatGPT, sessionId: "meeting-capped", now: () => currentTime });
   await request(capped, "meeting-capped");
   await assert.rejects(request(capped, "meeting-capped"), { code: "provider_rate_limit" });
   for (let index = 1; index < PROVIDER_LIMITS.maxRequestsPerSession; index += 1) {
@@ -211,38 +214,29 @@ test("controller enforces time, rate, and six-request session caps with no retri
   }
   currentTime += PROVIDER_LIMITS.minRequestIntervalMs;
   await assert.rejects(request(capped, "meeting-capped"), { code: "session_request_limit" });
-  assert.equal(transport.calls, PROVIDER_LIMITS.maxRequestsPerSession);
+  assert.equal(chatGPT.streamCalls, PROVIDER_LIMITS.maxRequestsPerSession);
 });
 
-test("provider failure is sanitized and leaves transcription session context usable", async () => {
-  let calls = 0;
-  const provider = {
+test("provider failure is sanitized and leaves meeting context usable", async () => {
+  const chatGPT = createChatGPTProvider({
     async streamAssist() {
-      calls += 1;
-      throw new Error("sk-private transcript private payload");
+      this.streamCalls += 1;
+      throw new Error("PRIVATE_CHATGPT_TOKEN_CANARY transcript payload");
     }
-  };
-  const controller = readyController({
-    credentialStore: createCredentialStore(),
-    provider,
-    sessionId: "meeting-failure"
   });
+  const controller = readyController({ chatGPT, sessionId: "meeting-failure" });
   const error = await request(controller, "meeting-failure").catch((failure) => failure);
   assert.equal(error.code, "provider_failure");
-  assert.equal(error.message.includes("private"), false);
-  assert.equal(calls, 1);
+  assert.equal(error.message.includes("CANARY"), false);
+  assert.equal(chatGPT.streamCalls, 1);
   const status = await controller.getStatus();
   assert.equal(status.sessionActive, true);
   assert.equal(status.inFlight, false);
 });
 
-function readyController({ credentialStore, provider, sessionId, ...dependencies }) {
-  const controller = new ProviderController({
-    credentialStore,
-    openAIProvider: provider,
-    ...dependencies
-  });
-  controller.setMode("openai");
+function readyController({ chatGPT, sessionId, ...dependencies }) {
+  const controller = new ProviderController({ chatGPTProvider: chatGPT, ...dependencies });
+  controller.setMode("chatgpt");
   controller.startSession(sessionId);
   grant(controller, sessionId);
   return controller;
@@ -276,39 +270,54 @@ function createContextSnapshot(sessionId, revision = 1) {
 }
 
 function grant(controller, sessionId) {
-  return controller.grantConsent({
-    sessionId,
-    disclosureVersion: PROVIDER_DISCLOSURE_VERSION
+  return controller.grantConsent({ sessionId, disclosureVersion: PROVIDER_DISCLOSURE_VERSION });
+}
+
+function createChatGPTProvider({ status = createStatus(), privateToken = null, streamAssist } = {}) {
+  const provider = new EventEmitter();
+  provider.runtimeVersion = "0.144.5";
+  provider.privateToken = privateToken;
+  provider.statusCalls = 0;
+  provider.streamCalls = 0;
+  provider.logoutCalls = 0;
+  provider.cancelLoginCalls = 0;
+  provider.getStatus = async () => {
+    provider.statusCalls += 1;
+    return status;
+  };
+  provider.startLogin = async () => ({
+    loginId: "login-1",
+    authUrl: "https://auth.openai.com/authorize?opaque=1"
   });
+  provider.cancelLogin = async () => {
+    provider.cancelLoginCalls += 1;
+    return true;
+  };
+  provider.logout = async () => {
+    provider.logoutCalls += 1;
+    return true;
+  };
+  provider.streamAssist = streamAssist
+    ? streamAssist.bind(provider)
+    : async () => {
+        provider.streamCalls += 1;
+        return { text: "Answer", usage: null };
+      };
+  provider.destroy = () => {};
+  return provider;
 }
 
-function createCredentialStore() {
-  return {
-    privateKey: "sk-controller-test-1234567890",
-    decryptCalls: 0,
-    revokeCalls: 0,
-    async isEncryptionAvailable() { return true; },
-    async getConfigured() { return true; },
-    async getCredentialState() { return "configured"; },
-    async importKey() { return { configured: true }; },
-    async decryptForRequest() {
-      this.decryptCalls += 1;
-      return this.privateKey;
-    },
-    async revoke() {
-      this.revokeCalls += 1;
-      return true;
-    }
-  };
-}
-
-function createSuccessfulProvider() {
-  const transport = { calls: 0, provider: null };
-  transport.provider = {
-    async streamAssist() {
-      transport.calls += 1;
-      return { text: "Answer", usage: null };
-    }
-  };
-  return transport;
+function createStatus(overrides = {}) {
+  const model = Object.freeze({ id: "gpt-5.6-luna", label: "GPT-5.6 Luna", isDefault: true });
+  return Object.freeze({
+    runtimeState: "ready",
+    runtimeVersion: "0.144.5",
+    authState: "signed_in",
+    loginPending: false,
+    loginFailed: false,
+    planType: "plus",
+    model,
+    models: Object.freeze([model]),
+    ...overrides
+  });
 }

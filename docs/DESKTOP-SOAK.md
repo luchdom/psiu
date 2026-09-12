@@ -18,7 +18,7 @@ The harness:
 - removes environment variables whose names look like credentials, passwords, OAuth material, secrets, sessions, or tokens before starting Electron;
 - uses the repository's development fake Assist provider, an empty temporary context-pack store, and provider mode Off, so the soak makes no hosted Assist request;
 - replaces the operator's one Assist prompt at the main-process IPC boundary with a fixed synthetic canary, requires that canary to complete the fake-provider round trip and appear in the renderer, then scans every disposable-profile file for its UTF-8 or UTF-16 representation before cleanup;
-- blocks clipboard import, manual copy/save/export, provider-link, provider-revocation, and context-pack mutation handlers for the duration of the run;
+- blocks ChatGPT Connect/Cancel/Sign out, manual copy/save/export, provider-link opening, and context-pack mutation handlers for the duration of the run;
 - preconfigures `small.en`, English input, translation Off, diarization Off, automatic save On, and a temporary transcript destination;
 - retains the ordinary model cache. Model files contain no meeting data and are intentionally not redownloaded and deleted on every run.
 

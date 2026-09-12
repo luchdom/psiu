@@ -16,8 +16,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoSave: false,
   closeBehavior: "quit",
   minimizeToTray: false,
-  providerMode: "off",
-  openAIModel: "gpt-5.6-luna"
+  providerMode: "off"
 });
 
 const LANGUAGE_SET = new Set(ALLOWED_LANGUAGES);

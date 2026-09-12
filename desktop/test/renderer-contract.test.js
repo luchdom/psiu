@@ -100,77 +100,80 @@ test("the preload exposes narrow transcript and settings operations without a ge
 
   for (const method of [
     "cancelStart", "saveCopy", "autoSave", "refreshAutoSave", "getSettings", "updateSettings",
-    "chooseTranscriptFolder", "clearTranscriptFolder", "getProviderStatus", "importProviderCredential",
-    "revokeProviderCredential", "openProviderLink", "reportTrayState", "onTrayAction"
+    "chooseTranscriptFolder", "clearTranscriptFolder", "getProviderStatus", "connectChatGPT",
+    "cancelChatGPTLogin", "disconnectChatGPT", "onProviderStatusChanged", "openProviderLink",
+    "reportTrayState", "onTrayAction"
   ]) {
     assert.match(preload, new RegExp(`\\b${method}:`));
   }
   assert.doesNotMatch(preload, /writeFile|readFile|filePath\s*=>|saveToPath|chooseFile/);
   assert.match(preload, /const TRAY_ACTIONS = new Set\(\["focus-start", "stop"\]\)/);
   assert.match(preload, /const PROVIDER_LINKS = new Set\(\["privacy", "data-controls", "usage"\]\)/);
-  assert.doesNotMatch(preload, /importProviderCredential:\s*\([^)]/);
-  assert.doesNotMatch(preload, /revokeProviderCredential:\s*\([^)]/);
+  assert.doesNotMatch(preload, /connectChatGPT:\s*\([^)]/);
+  assert.doesNotMatch(preload, /cancelChatGPTLogin:\s*\([^)]/);
+  assert.doesNotMatch(preload, /disconnectChatGPT:\s*\([^)]/);
 });
 
-test("AI provider settings are overt, lazy, encrypted, and renderer-bounded", async () => {
-  const [html, app, main, policy] = await Promise.all([
+test("ChatGPT assistance is overt, lazy, managed, and renderer-bounded", async () => {
+  const [html, app, main, policy, appServer] = await Promise.all([
     readFile(new URL("../renderer/index.html", import.meta.url), "utf8"),
     readFile(new URL("../renderer/app.js", import.meta.url), "utf8"),
     readFile(new URL("../main/index.js", import.meta.url), "utf8"),
-    readFile(new URL("../main/provider-policy.js", import.meta.url), "utf8")
+    readFile(new URL("../main/provider-policy.js", import.meta.url), "utf8"),
+    readFile(new URL("../main/codex-app-server-client.js", import.meta.url), "utf8")
   ]);
 
   assert.equal(html.indexOf('id="provider-settings-heading"') < html.indexOf('id="app-behavior-settings-heading"'), true);
   assert.match(html, /Optionally use a hosted AI model to help with finalized transcript text\. Local transcription stays separate\./);
   assert.match(html, /<fieldset class="choice-group" aria-describedby="provider-settings-description provider-feedback">/);
   assert.match(html, /id="provider-mode-off"[^>]*value="off"[^>]*checked/);
-  assert.match(html, /id="provider-mode-openai"[^>]*value="openai"/);
+  assert.match(html, /id="provider-mode-chatgpt"[^>]*value="chatgpt"/);
   assert.match(html, /id="provider-mode-local"[^>]*value="local"[^>]*disabled/);
   assert.match(html, /Local model — coming later/);
-  assert.match(html, /id="import-provider-credential"[^>]*>Import from clipboard</);
-  assert.match(html, /id="revoke-provider-credential"[^>]*>Remove key</);
+  assert.match(html, /Uses your connected ChatGPT plan[^]*?No API key is needed/);
+  assert.match(html, /id="connect-chatgpt"[^>]*>Connect ChatGPT</);
+  assert.match(html, /id="cancel-chatgpt-login"[^>]*>Cancel sign-in</);
+  assert.match(html, /id="disconnect-chatgpt"[^>]*>Sign out</);
   assert.doesNotMatch(html, /<input[^>]*(?:api.?key|password)/i);
-  assert.match(html, /id="provider-credential-status" role="status" aria-live="polite"/);
+  assert.doesNotMatch(html, /Import from clipboard|Remove key|separately billed OpenAI API key/);
+  assert.match(html, /id="provider-account-status" role="status" aria-live="polite"/);
+  assert.match(html, /does not read your ChatGPT conversations, custom GPTs, apps, or connectors/);
   assert.match(app, /function openSettings\(\)[^]*?showModal\(\);\s*void refreshProviderStatus\(\);/);
   assert.equal((app.match(/bridge\.getProviderStatus\(\)/g) ?? []).length, 1);
-  assert.match(app, /providerStatus\?\.encryptionAvailable === false/);
+  assert.match(app, /providerStatus\?\.runtimeState !== "ready"/);
   assert.match(app, /providerStatus\?\.removable !== true/);
-  assert.match(app, /A saved credential is invalid and needs removal\./);
-  assert.match(app, /A saved credential cannot be read and needs removal\./);
-  assert.match(app, /providerCard\.hidden = settings\.providerMode !== "openai"[^]*?providerStatus\?\.removable !== true/);
+  assert.match(app, /Waiting for ChatGPT sign-in to finish in your browser\./);
+  assert.match(app, /providerCard\.hidden = settings\.providerMode !== "chatgpt"[^]*?providerStatus\?\.removable !== true/);
   assert.match(app, /providerStatusPromise = operation\.finally[^]*?renderProviderSettings\(\);\s*return providerStatusPromise;/);
   assert.match(app, /setAttribute\("role", tone === "error" \? "alert" : "status"\)/);
   assert.match(app, /setAttribute\("aria-live", tone === "error" \? "assertive" : "polite"\)/);
   assert.match(app, /providerDisclosureSummary\.textContent = providerStatus\.disclosure\.summary/);
-  assert.match(policy, /Selecting OpenAI, choosing a meeting profile, editing private context, or importing a key sends nothing\./);
-  assert.match(policy, /API key stays out of the renderer and context pack/);
-  assert.match(policy, /main process uses it only to authenticate (?:this|that explicit) OpenAI HTTPS request/);
+  assert.match(policy, /Connecting ChatGPT, choosing a meeting profile, or editing private context sends no meeting content\./);
+  assert.match(policy, /Codex manages ChatGPT sign-in and token refresh outside the renderer/);
+  assert.match(policy, /connected ChatGPT plan instead of a separately billed API key/);
 
-  assert.match(main, /session\.fromPartition\("meeting-transcriber-openai", \{ cache: false \}\)/);
-  assert.match(main, /credentialPath: path\.join\(app\.getPath\("userData"\), "openai-credential\.json"\)/);
-  assert.match(main, /fetch: providerSession\.fetch\.bind\(providerSession\)/);
-  assert.match(main, /const clipboardValue = clipboard\.readText\("clipboard"\);\s*await providerController\.importCredential\(clipboardValue\.trim\(\)\);/);
-  assert.match(main, /clipboard\.readText\("clipboard"\) === clipboardValue\) clipboard\.clear\("clipboard"\)/);
-  const importHandler = main.slice(
-    main.indexOf('ipcMain.handle("meeting:provider-import-clipboard"'),
-    main.indexOf('ipcMain.handle("meeting:provider-revoke"')
-  );
-  assert.equal(
-    importHandler.indexOf("await providerController.importCredential")
-      < importHandler.indexOf('clipboard.clear("clipboard")'),
-    true,
-    "clipboard clearing remains after the awaited successful import"
-  );
-  assert.match(
-    main,
-    /\["credential_cleanup_required", "Remove the saved OpenAI API key before importing another key\."\]/
-  );
-  assert.doesNotMatch(main, /ipcMain\.handle\("meeting:provider-import-clipboard", async \(event,/);
-  assert.doesNotMatch(main, /ipcMain\.handle\("meeting:provider-revoke", async \(event,/);
+  assert.match(main, /resolveCodexExecutable\(\{/);
+  assert.match(main, /path\.join\(app\.getPath\("userData"\), "chatgpt-codex"\)/);
+  assert.match(main, /new CodexAppServerClient\(\{/);
+  assert.match(main, /new ChatGPTProvider\(\{ client, workspacePath \}\)/);
+  assert.match(main, /await providerController\.connectAccount\(\);[^]*?await shell\.openExternal\(login\.authUrl\)/);
+  assert.doesNotMatch(main, /meeting-transcriber-openai|openai-credential\.json|importCredential|revokeCredential/);
+  assert.match(main, /ipcMain\.handle\("meeting:provider-connect", async \(event, \.\.\.args\)[^]*?args\.length !== 0/);
+  assert.match(main, /ipcMain\.handle\("meeting:provider-disconnect", async \(event, \.\.\.args\)[^]*?args\.length !== 0/);
   assert.match(main, /resolveProviderExternalLink\(linkId\)/);
-  assert.match(main, /credentialState: status\.credentialState/);
+  assert.match(main, /authState: status\.authState/);
   assert.match(main, /removable: status\.removable/);
+  assert.doesNotMatch(main, /status\.(?:email|accountId|accessToken|refreshToken)/);
   assert.match(main, /Hosted assistance is optional and must never prevent the local[^]*?providerController = null;/);
+  assert.match(appServer, /forced_login_method="chatgpt"/);
+  assert.match(appServer, /model_provider="openai"/);
+  assert.match(appServer, /cli_auth_credentials_store="keyring"/);
+  assert.match(appServer, /mcp_servers=\{\}/);
+  assert.match(appServer, /shell_environment_policy\.inherit="none"/);
+  for (const capability of ["shell_tool", "unified_exec", "apps", "browser_use", "remote_plugin"]) {
+    assert.match(appServer, new RegExp(`"${capability}"`));
+  }
+  assert.match(appServer, /CODEX_DISABLED_FEATURES\.flatMap\(\(feature\) => \["--disable", feature\]\)/);
 });
 
 test("meeting assistance is overt, question-only, consent-gated, and isolated from the transcript", async () => {
@@ -186,7 +189,7 @@ test("meeting assistance is overt, question-only, consent-gated, and isolated fr
   assert.match(html, /finalized transcript text\. Nothing is sent until you choose Send\./);
   assert.match(html, /id="assist-question"[^>]*maxlength="1000"/s);
   assert.match(html, /id="assist-consent" type="checkbox"/);
-  assert.match(html, />Send to OpenAI</);
+  assert.match(html, />Send to ChatGPT</);
   assert.match(html, /<dialog id="assist-context-dialog"[^>]*aria-labelledby="assist-context-dialog-title"/);
   assert.match(html, /read-only view shows the finalized context available now/);
   assert.match(html, /Send freezes a fresh exact pack immediately before your request/);
@@ -441,7 +444,7 @@ test("the v0.6 workspace keeps recording permission separate, tabs native, and o
   assert.match(html, /<dialog id="session-consent-dialog"[^>]*aria-labelledby="session-consent-title"/);
   assert.match(html, />Start local transcription\?<\/h2>/);
   assert.match(html, />I have permission — start</);
-  assert.match(html, /This is separate from Copilot\. No transcript or private context is sent to OpenAI/);
+  assert.match(html, /This is separate from Copilot\. No transcript or private context is sent to ChatGPT/);
   assert.match(app, /else if \(!state\.active\) openSessionConsent\(\);/);
   assert.match(app, /function confirmSessionConsent\(\) \{\s*closeSessionConsent\(\);\s*void beginStartSession\(\);/s);
   assert.match(app, /sessionConsentDialog\.addEventListener\("close"[^]*?returnTarget\.focus\(\)/s);

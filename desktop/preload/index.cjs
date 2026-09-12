@@ -31,8 +31,9 @@ contextBridge.exposeInMainWorld("meeting", Object.freeze({
   chooseTranscriptFolder: () => ipcRenderer.invoke("meeting:settings-choose-directory"),
   clearTranscriptFolder: () => ipcRenderer.invoke("meeting:settings-clear-directory"),
   getProviderStatus: () => ipcRenderer.invoke("meeting:provider-status"),
-  importProviderCredential: () => ipcRenderer.invoke("meeting:provider-import-clipboard"),
-  revokeProviderCredential: () => ipcRenderer.invoke("meeting:provider-revoke"),
+  connectChatGPT: () => ipcRenderer.invoke("meeting:provider-connect"),
+  cancelChatGPTLogin: () => ipcRenderer.invoke("meeting:provider-login-cancel"),
+  disconnectChatGPT: () => ipcRenderer.invoke("meeting:provider-disconnect"),
   openProviderLink: (linkId) => PROVIDER_LINKS.has(linkId)
     ? ipcRenderer.invoke("meeting:provider-open-link", linkId)
     : Promise.resolve({ ok: false, error: "Invalid provider link." }),
@@ -75,6 +76,7 @@ contextBridge.exposeInMainWorld("meeting", Object.freeze({
     if (TRAY_ACTIONS.has(action)) listener(action);
   }),
   onBackendEvent: (listener) => on("meeting:backend-event", listener),
+  onProviderStatusChanged: (listener) => on("meeting:provider-status-changed", listener),
   onAssistEvent: (listener) => on("meeting:assist-event", listener),
   onAssistShortcut: (listener) => on("meeting:assist-shortcut", () => listener()),
   onAssistPrefill: (listener) => on("meeting:assist-prefill", (value) => listener(value)),

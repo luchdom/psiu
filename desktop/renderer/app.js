@@ -31,8 +31,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   closeBehavior: "quit",
   minimizeToTray: false,
   launchAtStartup: false,
-  providerMode: "off",
-  openAIModel: "gpt-5.6-luna"
+  providerMode: "off"
 });
 const COMPONENT_LABELS = Object.freeze({
   meeting_transcriber: "Meeting Transcriber backend",
@@ -70,7 +69,14 @@ const CONTEXT_KIND_LABELS = Object.freeze({
   custom_notes: "Custom notes"
 });
 const ASSIST_PROVIDER_LINK_IDS = new Set(["privacy", "data-controls", "usage"]);
-const ASSIST_CREDENTIAL_STATES = new Set(["absent", "configured", "invalid", "unreadable"]);
+const ASSIST_AUTH_STATES = new Set([
+  "signed_out",
+  "signed_in",
+  "wrong_method",
+  "unavailable",
+  "sign_out_failed"
+]);
+const ASSIST_RUNTIME_STATES = new Set(["ready", "unavailable"]);
 const DEBRIEF_SECTION_PRESENTATION = Object.freeze({
   summary: Object.freeze({ title: "Summary", empty: "No extractive summary was identified." }),
   decisions: Object.freeze({ title: "Decisions", empty: "No explicit decisions were identified." }),
@@ -175,13 +181,14 @@ const elements = {
   launchAtStartup: byId("launch-at-startup"),
   startupAvailability: byId("startup-availability"),
   providerModeOff: byId("provider-mode-off"),
-  providerModeOpenAI: byId("provider-mode-openai"),
+  providerModeChatGPT: byId("provider-mode-chatgpt"),
   providerModeLocal: byId("provider-mode-local"),
-  providerCard: byId("openai-provider-card"),
-  providerModel: byId("provider-model-select"),
-  providerCredentialStatus: byId("provider-credential-status"),
-  importProviderCredential: byId("import-provider-credential"),
-  revokeProviderCredential: byId("revoke-provider-credential"),
+  providerCard: byId("chatgpt-provider-card"),
+  providerModelStatus: byId("provider-model-status"),
+  providerAccountStatus: byId("provider-account-status"),
+  connectChatGPT: byId("connect-chatgpt"),
+  cancelChatGPTLogin: byId("cancel-chatgpt-login"),
+  disconnectChatGPT: byId("disconnect-chatgpt"),
   providerDisclosureTitle: byId("provider-disclosure-title"),
   providerDisclosureSummary: byId("provider-disclosure-summary"),
   providerDisclosureLinks: byId("provider-disclosure-links"),
@@ -386,12 +393,9 @@ elements.launchAtStartup.addEventListener("change", () => void persistSettings({
 elements.providerModeOff.addEventListener("change", () => {
   if (elements.providerModeOff.checked) void persistProviderSettings({ providerMode: "off" });
 });
-elements.providerModeOpenAI.addEventListener("change", () => {
-  if (elements.providerModeOpenAI.checked) void persistProviderSettings({ providerMode: "openai" });
+elements.providerModeChatGPT.addEventListener("change", () => {
+  if (elements.providerModeChatGPT.checked) void persistProviderSettings({ providerMode: "chatgpt" });
 });
-elements.providerModel.addEventListener("change", () => void persistProviderSettings({
-  openAIModel: elements.providerModel.value
-}));
 elements.meetingProfile.addEventListener("change", handleMeetingProfileChange);
 elements.manageContextPacks.addEventListener("click", openContextPacksDialog);
 elements.contextPacksCloseTop.addEventListener("click", closeContextPacksDialog);
@@ -402,8 +406,9 @@ elements.contextPackForm.addEventListener("submit", (event) => {
   event.preventDefault();
   void saveContextPack();
 });
-elements.importProviderCredential.addEventListener("click", () => void importProviderCredential());
-elements.revokeProviderCredential.addEventListener("click", () => void revokeProviderCredential());
+elements.connectChatGPT.addEventListener("click", () => void connectChatGPT());
+elements.cancelChatGPTLogin.addEventListener("click", () => void cancelChatGPTLogin());
+elements.disconnectChatGPT.addEventListener("click", () => void disconnectChatGPT());
 elements.assistExpand.addEventListener("click", () => void revealAssist({ focusQuestion: true }));
 elements.assistDismissCollapsed.addEventListener("click", dismissAssistForMeeting);
 elements.assistDismiss.addEventListener("click", dismissAssistForMeeting);
@@ -488,6 +493,17 @@ document.addEventListener("keydown", (event) => {
 
 bridge.onBackendEvent(handleBackendEvent);
 bridge.onTrayAction((action) => void handleTrayAction(action));
+if (typeof bridge?.onProviderStatusChanged === "function") {
+  bridge.onProviderStatusChanged((value) => {
+    try {
+      applyProviderStatus(value);
+      if (assistStatus?.sessionId) void refreshAssistStatus({ fresh: true });
+    } catch {
+      providerStatus = null;
+      renderSettingsAvailability();
+    }
+  });
+}
 bridge.onAssistEvent(handleAssistEvent);
 bridge.onAssistShortcut(() => void revealAssist({ focusQuestion: true }));
 if (typeof bridge?.onAssistPrefill === "function") {
@@ -1477,20 +1493,17 @@ function renderSettingsAvailability() {
   elements.launchAtStartup.disabled = locked || !platformInfo.startupSupported;
   elements.startupAvailability.hidden = platformInfo.startupSupported;
   elements.providerModeOff.disabled = locked || providerBusy;
-  elements.providerModeOpenAI.disabled = locked
-    || providerBusy
-    || providerStatus?.encryptionAvailable === false;
+  elements.providerModeChatGPT.disabled = locked || providerBusy;
   elements.providerModeLocal.disabled = true;
-  elements.providerModel.disabled = locked
+  elements.connectChatGPT.disabled = locked
     || providerBusy
-    || !providerStatus
-    || settings.providerMode !== "openai";
-  elements.importProviderCredential.disabled = locked
-    || providerBusy
-    || settings.providerMode !== "openai"
-    || providerStatus?.encryptionAvailable !== true
-    || ["invalid", "unreadable"].includes(providerStatus?.credentialState);
-  elements.revokeProviderCredential.disabled = locked || providerBusy;
+    || settings.providerMode !== "chatgpt"
+    || providerStatus?.runtimeState !== "ready"
+    || providerStatus?.authState === "signed_in"
+    || providerStatus?.loginPending === true;
+  elements.cancelChatGPTLogin.disabled = providerBusy
+    || providerStatus?.loginPending !== true;
+  elements.disconnectChatGPT.disabled = providerBusy;
   elements.providerLockNote.hidden = !state.active;
   elements.appBehaviorLockNote.hidden = !state.active;
   elements.settingsLockNote.hidden = !state.active;
@@ -2784,11 +2797,11 @@ function refreshProviderStatus() {
   const operation = (async () => {
     try {
       const result = await bridge.getProviderStatus();
-      if (!result?.ok) throw new Error(result?.error || "Secure provider status could not be checked.");
+      if (!result?.ok) throw new Error(result?.error || "ChatGPT connection status could not be checked.");
       applyProviderStatus(result.provider);
     } catch (error) {
       providerStatus = null;
-      setProviderFeedback(error.message || "Secure provider status could not be checked.", "error");
+      setProviderFeedback(error.message || "ChatGPT connection status could not be checked.", "error");
     }
   })();
   providerStatusPromise = operation.finally(() => {
@@ -2799,25 +2812,34 @@ function refreshProviderStatus() {
   return providerStatusPromise;
 }
 
-function importProviderCredential() {
+function connectChatGPT() {
   return runProviderOperation(async () => {
-    const result = await bridge.importProviderCredential();
-    if (!result?.ok) throw new Error(result?.error || "The OpenAI API key could not be imported.");
+    const result = await bridge.connectChatGPT();
+    if (!result?.ok) throw new Error(result?.error || "ChatGPT sign-in could not start.");
     applyProviderStatus(result.provider);
-    setProviderFeedback("OpenAI API key imported into operating-system encrypted storage. No connection test was made.", "success");
+    setProviderFeedback("The secure ChatGPT sign-in page opened in your browser. Finish there, then return here.", "success");
   });
 }
 
-function revokeProviderCredential() {
-  if (!window.confirm("Remove the saved OpenAI API key from this device? AI assistance will be turned Off.")) {
+function cancelChatGPTLogin() {
+  return runProviderOperation(async () => {
+    const result = await bridge.cancelChatGPTLogin();
+    if (!result?.ok) throw new Error(result?.error || "ChatGPT sign-in could not be canceled.");
+    applyProviderStatus(result.provider);
+    setProviderFeedback("ChatGPT sign-in canceled.", "success");
+  });
+}
+
+function disconnectChatGPT() {
+  if (!window.confirm("Sign out of ChatGPT on this device? AI assistance will be turned Off.")) {
     return Promise.resolve();
   }
   return runProviderOperation(async () => {
-    const result = await bridge.revokeProviderCredential();
+    const result = await bridge.disconnectChatGPT();
     if (result?.settings) applySettings(result.settings);
     if (result?.provider) applyProviderStatus(result.provider);
-    if (!result?.ok) throw new Error(result?.error || "The saved OpenAI API key could not be removed.");
-    setProviderFeedback("Saved OpenAI API key removed. AI assistance is Off.", "success");
+    if (!result?.ok) throw new Error(result?.error || "ChatGPT sign-out could not be completed.");
+    setProviderFeedback("ChatGPT disconnected. AI assistance is Off.", "success");
   });
 }
 
@@ -2830,7 +2852,7 @@ function runProviderOperation(task) {
     try {
       await task();
     } catch (error) {
-      setProviderFeedback(error.message || "Secure provider settings could not be updated.", "error");
+      setProviderFeedback(error.message || "ChatGPT connection settings could not be updated.", "error");
     } finally {
       providerBusy = false;
       renderSettingsAvailability();
@@ -2840,16 +2862,22 @@ function runProviderOperation(task) {
 
 function applyProviderStatus(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Secure provider status could not be checked.");
+    throw new Error("ChatGPT connection status could not be checked.");
   }
-  const models = Array.isArray(value.catalog?.openAIModels)
-    ? value.catalog.openAIModels.filter((model) => (
-      model && model.id === "gpt-5.6-luna" && typeof model.label === "string"
-    ))
-    : [];
-  const credentialState = ["absent", "configured", "invalid", "unreadable"].includes(value.credentialState)
-    ? value.credentialState
+  const mode = ["off", "chatgpt"].includes(value.mode) ? value.mode : null;
+  const authState = ASSIST_AUTH_STATES.has(value.authState) ? value.authState : null;
+  const runtimeState = ASSIST_RUNTIME_STATES.has(value.runtimeState) ? value.runtimeState : null;
+  const runtimeVersion = typeof value.runtimeVersion === "string"
+    && /^[A-Za-z0-9._-]{1,64}$/u.test(value.runtimeVersion)
+    ? value.runtimeVersion
     : null;
+  const planType = value.planType === null
+    ? null
+    : typeof value.planType === "string" && /^[a-z0-9_]{1,64}$/u.test(value.planType)
+      ? value.planType
+      : null;
+  const models = sanitizeProviderModels(value.catalog?.chatGPTModels);
+  const model = value.model === null ? null : sanitizeProviderModel(value.model);
   const links = Array.isArray(value.disclosure?.links)
     ? value.disclosure.links.filter((link) => (
       link
@@ -2857,20 +2885,34 @@ function applyProviderStatus(value) {
       && typeof link.label === "string"
     ))
     : [];
-  if (!credentialState
-    || value.configured !== (credentialState === "configured")
-    || value.removable !== (credentialState !== "absent")
-    || models.length === 0
+  const configured = authState === "signed_in" && model !== null;
+  const removable = authState === "signed_in"
+    || authState === "wrong_method"
+    || authState === "sign_out_failed"
+    || value.loginPending === true;
+  if (!mode || !authState || !runtimeState || !runtimeVersion
+    || value.configured !== configured
+    || value.removable !== removable
+    || typeof value.loginPending !== "boolean"
+    || typeof value.loginFailed !== "boolean"
+    || (value.planType !== null && planType === null)
+    || (model && !models.some((candidate) => candidate.id === model.id))
     || typeof value.disclosure?.title !== "string"
     || typeof value.disclosure?.summary !== "string"
     || typeof value.disclosure?.version !== "string") {
-    throw new Error("Secure provider status could not be checked.");
+    throw new Error("ChatGPT connection status could not be checked.");
   }
   providerStatus = {
-    credentialState,
-    configured: credentialState === "configured",
-    removable: credentialState !== "absent",
-    encryptionAvailable: value.encryptionAvailable === true,
+    mode,
+    authState,
+    runtimeState,
+    runtimeVersion,
+    loginPending: value.loginPending,
+    loginFailed: value.loginFailed,
+    planType,
+    configured,
+    removable,
+    model,
     models,
     disclosure: {
       title: value.disclosure.title,
@@ -2879,39 +2921,72 @@ function applyProviderStatus(value) {
       links
     }
   };
-  elements.providerModel.replaceChildren(...models.map((model) => {
-    const option = document.createElement("option");
-    option.value = model.id;
-    option.textContent = model.label;
-    return option;
-  }));
-  elements.providerModel.value = settings.openAIModel;
   renderProviderSettings();
+}
+
+function sanitizeProviderModels(value) {
+  if (!Array.isArray(value) || value.length > 400) {
+    throw new Error("ChatGPT model status could not be checked.");
+  }
+  const ids = new Set();
+  return value.map((candidate) => {
+    const model = sanitizeProviderModel(candidate);
+    if (ids.has(model.id)) throw new Error("ChatGPT model status could not be checked.");
+    ids.add(model.id);
+    return model;
+  });
+}
+
+function sanitizeProviderModel(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)
+    || typeof value.id !== "string"
+    || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(value.id)
+    || typeof value.label !== "string"
+    || value.label.trim().length === 0
+    || value.label.length > 120
+    || typeof value.isDefault !== "boolean") {
+    throw new Error("ChatGPT model status could not be checked.");
+  }
+  return Object.freeze({ id: value.id, label: value.label.trim(), isDefault: value.isDefault });
 }
 
 function renderProviderSettings() {
   elements.providerModeOff.checked = settings.providerMode === "off";
-  elements.providerModeOpenAI.checked = settings.providerMode === "openai";
-  elements.providerCard.hidden = settings.providerMode !== "openai"
-    && providerStatus?.removable !== true;
-  if (providerStatus) elements.providerModel.value = settings.openAIModel;
+  elements.providerModeChatGPT.checked = settings.providerMode === "chatgpt";
+  elements.providerCard.hidden = settings.providerMode !== "chatgpt"
+    && providerStatus?.removable !== true
+    && providerStatus?.loginPending !== true;
 
   if (providerStatusPromise) {
-    elements.providerCredentialStatus.textContent = "Checking operating-system encrypted credential storage…";
+    elements.providerAccountStatus.textContent = "Checking the ChatGPT connection…";
   } else if (!providerStatus) {
-    elements.providerCredentialStatus.textContent = "Secure credential status has not been checked.";
-  } else if (providerStatus.credentialState === "invalid") {
-    elements.providerCredentialStatus.textContent = "A saved credential is invalid and needs removal.";
-  } else if (providerStatus.credentialState === "unreadable") {
-    elements.providerCredentialStatus.textContent = "A saved credential cannot be read and needs removal.";
-  } else if (!providerStatus.encryptionAvailable) {
-    elements.providerCredentialStatus.textContent = "Operating-system encrypted credential storage is unavailable.";
-  } else if (providerStatus.credentialState === "configured") {
-    elements.providerCredentialStatus.textContent = "API key saved in operating-system encrypted storage.";
+    elements.providerAccountStatus.textContent = "ChatGPT connection status has not been checked.";
+  } else if (providerStatus.runtimeState !== "ready") {
+    elements.providerAccountStatus.textContent = "The bundled ChatGPT assistance runtime is unavailable. Reinstall the app if this continues.";
+  } else if (providerStatus.loginPending) {
+    elements.providerAccountStatus.textContent = "Waiting for ChatGPT sign-in to finish in your browser.";
+  } else if (providerStatus.authState === "sign_out_failed") {
+    elements.providerAccountStatus.textContent = "ChatGPT sign-out could not be confirmed. AI assistance is Off; retry Sign out.";
+  } else if (providerStatus.authState === "wrong_method") {
+    elements.providerAccountStatus.textContent = "The saved connection is not a ChatGPT sign-in. Sign out, then connect ChatGPT.";
+  } else if (providerStatus.authState === "signed_in") {
+    const plan = providerStatus.planType && providerStatus.planType !== "unknown"
+      ? ` (${formatChatGPTPlan(providerStatus.planType)})`
+      : "";
+    elements.providerAccountStatus.textContent = `Connected to ChatGPT${plan}.`;
+  } else if (providerStatus.loginFailed) {
+    elements.providerAccountStatus.textContent = "ChatGPT sign-in did not complete. Try again.";
   } else {
-    elements.providerCredentialStatus.textContent = "No API key saved.";
+    elements.providerAccountStatus.textContent = "ChatGPT is not connected.";
   }
-  elements.revokeProviderCredential.hidden = providerStatus?.removable !== true;
+  elements.providerModelStatus.textContent = providerStatus?.model
+    ? `${providerStatus.model.label} is selected automatically for meeting assistance.`
+    : "A compatible model is selected automatically after sign-in.";
+  elements.connectChatGPT.hidden = providerStatus?.removable === true
+    || providerStatus?.loginPending === true;
+  elements.cancelChatGPTLogin.hidden = providerStatus?.loginPending !== true;
+  elements.disconnectChatGPT.hidden = providerStatus?.removable !== true
+    || providerStatus?.loginPending === true;
 
   if (providerStatus?.disclosure) {
     elements.providerDisclosureTitle.textContent = providerStatus.disclosure.title;
@@ -2925,6 +3000,10 @@ function renderProviderSettings() {
       return button;
     }));
   }
+}
+
+function formatChatGPTPlan(value) {
+  return `${value.replaceAll("_", " ").replace(/\b\w/gu, (letter) => letter.toUpperCase())} plan`;
 }
 
 async function openProviderLink(linkId) {
@@ -3103,23 +3182,28 @@ function sanitizeAssistProvider(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Meeting assistance provider status could not be checked.");
   }
-  if (!["off", "openai"].includes(value.mode)
-    || typeof value.model !== "string"
-    || !ASSIST_CREDENTIAL_STATES.has(value.credentialState)
+  const model = value.model === null ? null : sanitizeProviderModel(value.model);
+  if (!["off", "chatgpt"].includes(value.mode)
+    || !ASSIST_AUTH_STATES.has(value.authState)
+    || !ASSIST_RUNTIME_STATES.has(value.runtimeState)
     || typeof value.configured !== "boolean"
     || typeof value.removable !== "boolean"
-    || typeof value.encryptionAvailable !== "boolean"
+    || typeof value.loginPending !== "boolean"
+    || typeof value.loginFailed !== "boolean"
     || typeof value.consentGranted !== "boolean"
-    || typeof value.inFlight !== "boolean") {
+    || typeof value.inFlight !== "boolean"
+    || value.configured !== (value.authState === "signed_in" && model !== null)) {
     throw new Error("Meeting assistance provider status could not be checked.");
   }
   return Object.freeze({
     mode: value.mode,
-    model: value.model,
+    model,
     configured: value.configured,
-    credentialState: value.credentialState,
     removable: value.removable,
-    encryptionAvailable: value.encryptionAvailable,
+    authState: value.authState,
+    runtimeState: value.runtimeState,
+    loginPending: value.loginPending,
+    loginFailed: value.loginFailed,
     consentGranted: value.consentGranted,
     inFlight: value.inFlight,
     disclosure: sanitizeAssistDisclosure(value.disclosure)
@@ -3322,12 +3406,12 @@ function renderAssistProviderAvailability(provider) {
 
 function describeAssistProviderAvailability(provider) {
   if (!provider) return "Meeting assistance status is unavailable. Open Settings to review the provider.";
-  if (provider.mode !== "openai") return "AI assistance is Off. Open Settings to choose OpenAI before sending anything.";
-  if (!provider.encryptionAvailable) return "Secure credential storage is unavailable on this device.";
-  if (["invalid", "unreadable"].includes(provider.credentialState)) {
-    return "The saved OpenAI API key needs to be removed in Settings before assistance can be used.";
-  }
-  if (!provider.configured) return "No OpenAI API key is saved. Open Settings to import one securely.";
+  if (provider.mode !== "chatgpt") return "AI assistance is Off. Open Settings to choose ChatGPT before sending anything.";
+  if (provider.runtimeState !== "ready") return "The ChatGPT assistance runtime is unavailable. Open Settings for details.";
+  if (provider.loginPending) return "Finish ChatGPT sign-in in your browser before requesting assistance.";
+  if (provider.authState === "wrong_method") return "The saved connection is not a ChatGPT sign-in. Open Settings to reconnect.";
+  if (provider.authState !== "signed_in") return "ChatGPT is not connected. Open Settings to sign in.";
+  if (!provider.configured || !provider.model) return "No compatible ChatGPT model is currently available for meeting assistance.";
   return null;
 }
 
@@ -3407,10 +3491,11 @@ function validateAssistQuestion({ announce = true } = {}) {
 
 function providerCanAssist(provider = assistStatus?.provider) {
   return Boolean(provider
-    && provider.mode === "openai"
+    && provider.mode === "chatgpt"
     && provider.configured
-    && provider.credentialState === "configured"
-    && provider.encryptionAvailable);
+    && provider.authState === "signed_in"
+    && provider.runtimeState === "ready"
+    && provider.model);
 }
 
 function canSendAssistRequest({ currentAttempt = null } = {}) {
@@ -4147,10 +4232,7 @@ function applySettings(value) {
     closeBehavior: value?.closeBehavior === "tray" ? "tray" : "quit",
     minimizeToTray: value?.minimizeToTray === true,
     launchAtStartup: value?.launchAtStartup === true,
-    providerMode: value?.providerMode === "openai" ? "openai" : "off",
-    openAIModel: value?.openAIModel === "gpt-5.6-luna"
-      ? "gpt-5.6-luna"
-      : DEFAULT_SETTINGS.openAIModel
+    providerMode: value?.providerMode === "chatgpt" ? "chatgpt" : "off"
   };
   elements.model.value = settings.model;
   elements.language.value = getEffectiveLanguage(modelById.get(settings.model), settings.language);
@@ -4162,8 +4244,7 @@ function applySettings(value) {
   elements.minimizeToTray.checked = settings.minimizeToTray;
   elements.launchAtStartup.checked = settings.launchAtStartup;
   elements.providerModeOff.checked = settings.providerMode === "off";
-  elements.providerModeOpenAI.checked = settings.providerMode === "openai";
-  if (providerStatus) elements.providerModel.value = settings.openAIModel;
+  elements.providerModeChatGPT.checked = settings.providerMode === "chatgpt";
   elements.folder.textContent = settings.transcriptDirectory || "Not set — choose a location when you save.";
   elements.folder.title = settings.transcriptDirectory || "Not set";
   elements.folder.setAttribute(

@@ -227,7 +227,7 @@
 
             <section class="assist-consent-card" aria-labelledby="assist-consent-heading">
               <div>
-                <h3 id="assist-consent-heading">Send this context to OpenAI?</h3>
+                <h3 id="assist-consent-heading">Send this context to ChatGPT?</h3>
                 <p id="assist-disclosure">Provider disclosure is loading.</p>
                 <p id="assist-request-preview" class="assist-request-preview">Request context preview is loading.</p>
               </div>
@@ -236,7 +236,7 @@
                 <span>I understand and want to send this context for this meeting.</span>
               </label>
               <p id="assist-policy-version" class="assist-policy-version"></p>
-              <div id="assist-provider-links" class="provider-links" aria-label="OpenAI provider information"></div>
+              <div id="assist-provider-links" class="provider-links" aria-label="ChatGPT provider information"></div>
             </section>
 
             <div id="assist-progress" class="assist-progress" role="status" aria-live="polite" aria-atomic="true" hidden>
@@ -271,7 +271,7 @@
             <footer class="assist-footer">
               <button id="dismiss-assist" class="secondary-action" type="button">Dismiss</button>
               <button id="cancel-assist" class="secondary-action" type="button" hidden>Cancel</button>
-              <button id="send-assist" class="primary-assist-action" type="button" disabled>Send to OpenAI</button>
+              <button id="send-assist" class="primary-assist-action" type="button" disabled>Send to ChatGPT</button>
             </footer>
           </div>
         </section>
@@ -438,11 +438,11 @@
                 <small>No hosted assistance and no provider network requests.</small>
               </span>
             </label>
-            <label class="choice-row" for="provider-mode-openai">
-              <input id="provider-mode-openai" name="provider-mode" type="radio" value="openai">
+            <label class="choice-row" for="provider-mode-chatgpt">
+              <input id="provider-mode-chatgpt" name="provider-mode" type="radio" value="chatgpt">
               <span>
-                <strong>OpenAI API</strong>
-                <small>Uses your separately billed OpenAI API key only for assistance requests you approve.</small>
+                <strong>ChatGPT account</strong>
+                <small>Uses your connected ChatGPT plan only for assistance requests you approve. No API key is needed.</small>
               </span>
             </label>
             <label class="choice-row" for="provider-mode-local">
@@ -453,23 +453,24 @@
               </span>
             </label>
           </fieldset>
-          <div id="openai-provider-card" class="provider-card" hidden>
-            <label class="provider-model-field" for="provider-model-select">
-              <span class="field-label">Hosted model</span>
-              <select id="provider-model-select" aria-describedby="provider-model-help"></select>
-            </label>
-            <p id="provider-model-help">Model choices are fixed by this application. Selecting one does not contact OpenAI.</p>
-            <div class="provider-credential-row">
+          <div id="chatgpt-provider-card" class="provider-card" hidden>
+            <div class="provider-account-row">
               <div>
-                <strong>OpenAI API key</strong>
-                <p id="provider-credential-status" role="status" aria-live="polite" aria-atomic="true">Open Settings to check secure credential storage.</p>
+                <strong>ChatGPT connection</strong>
+                <p id="provider-account-status" role="status" aria-live="polite" aria-atomic="true">Open Settings to check your connection.</p>
               </div>
               <div class="provider-actions">
-                <button id="import-provider-credential" class="secondary-action" type="button">Import from clipboard</button>
-                <button id="revoke-provider-credential" class="secondary-action danger-action" type="button" hidden>Remove key</button>
+                <button id="connect-chatgpt" class="secondary-action" type="button">Connect ChatGPT</button>
+                <button id="cancel-chatgpt-login" class="secondary-action" type="button" hidden>Cancel sign-in</button>
+                <button id="disconnect-chatgpt" class="secondary-action danger-action" type="button" hidden>Sign out</button>
               </div>
             </div>
-            <p>Copy an OpenAI API key before importing. The key goes directly from the clipboard to operating-system encrypted storage, is never shown here, and is cleared from the clipboard after a successful import. Importing does not test the connection.</p>
+            <p>Connect opens OpenAI's secure sign-in page in your browser. The bundled Codex runtime manages sign-in and token refresh in the operating-system credential store; Meeting Transcriber's renderer never receives those credentials.</p>
+            <div class="provider-model-summary">
+              <strong>Assistance model</strong>
+              <p id="provider-model-status">A compatible model is selected automatically after sign-in.</p>
+            </div>
+            <p>This connection is only for explicit Copilot requests. It does not read your ChatGPT conversations, custom GPTs, apps, or connectors.</p>
             <div class="provider-disclosure" aria-live="polite">
               <strong id="provider-disclosure-title">Provider disclosure</strong>
               <p id="provider-disclosure-summary">Provider information loads when Settings opens.</p>
@@ -637,7 +638,7 @@
           <button id="close-session-consent-top" class="secondary-action dialog-close" type="button" aria-label="Close start transcription confirmation">Close</button>
         </header>
         <p class="session-consent-notice"><strong>Before starting:</strong> make sure everyone in the meeting knows transcription is on and that you have permission to capture the selected sources.</p>
-        <p class="session-consent-provider-note">This is separate from Copilot. No transcript or private context is sent to OpenAI unless you later review the provider disclosure and choose Send.</p>
+        <p class="session-consent-provider-note">This is separate from Copilot. No transcript or private context is sent to ChatGPT unless you later review the provider disclosure and choose Send.</p>
         <footer class="settings-dialog-footer">
           <button id="cancel-session-consent" class="secondary-action" type="button">Cancel</button>
           <button id="confirm-session-consent" class="primary-dialog-action" type="button">I have permission — start</button>

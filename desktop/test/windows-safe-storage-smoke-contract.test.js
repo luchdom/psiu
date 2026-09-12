@@ -28,7 +28,7 @@ test("Windows safe-storage smoke has a closed aggregate-only cross-platform cont
     "schemaVersion"
   ]);
   assert.deepEqual(report, {
-    schemaVersion: 1,
+    schemaVersion: 2,
     probe: "windows_safe_storage",
     mode: "contract_only",
     passed: true,
@@ -43,23 +43,20 @@ test("Windows safe-storage smoke has a closed aggregate-only cross-platform cont
   assert.doesNotMatch(stdout, /sk-|Synthetic|canary|[A-Za-z]:\\|provider-credential\.json/i);
 });
 
-test("runtime smoke exercises both production stores through real Electron safeStorage", async () => {
+test("runtime smoke exercises the private-context store through real Electron safeStorage", async () => {
   const source = await readFile(smokeUrl, "utf8");
 
-  assert.match(source, /createProviderCredentialStore/);
   assert.match(source, /createContextPackStore/);
   assert.match(source, /await import\("electron"\)/);
   assert.match(source, /safeStorage\.isAsyncEncryptionAvailable\(\)/);
-  assert.match(source, /safeStorage\.encryptStringAsync\(plaintext\)/);
-  assert.match(source, /safeStorage\.decryptStringAsync\(ciphertext\)/);
   assert.match(source, /safeStorage\.isEncryptionAvailable\(\)/);
   assert.match(source, /safeStorage\.encryptString\(plaintext\)/);
   assert.match(source, /safeStorage\.decryptString\(ciphertext\)/);
   assert.match(source, /fs\.mkdtemp\(path\.join\(os\.tmpdir\(\)/);
-  assert.match(source, /createProviderCredentialStore\(\{ credentialPath/);
   assert.match(source, /createContextPackStore\(\{/);
   assert.match(source, /fs\.rm\(isolatedDirectory, \{ recursive: true, force: true/);
   assert.match(source, /bufferContainsAnyCanary/);
   assert.match(source, /electronApp\.exit\(result\.passed \? 0 : 1\)/);
+  assert.doesNotMatch(source, /provider-credential|OpenAI API key|createProviderCredentialStore/);
   assert.doesNotMatch(source, /console\.(?:log|error)\([^)]*error/i);
 });

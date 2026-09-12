@@ -11,6 +11,7 @@ Platform distributions bundle these major runtime families. The SBOM explicitly 
 - CPython 3.12.x — Python Software Foundation License Version 2.
 - PyInstaller bootloader — GNU General Public License Version 2 or later with the PyInstaller bootloader exception, which permits distribution with the bundled application.
 - Electron — MIT License; its embedded Chromium and Node.js distributions carry their upstream BSD-style and MIT notices.
+- OpenAI Codex CLI `0.144.5` — Apache License 2.0. Meeting Transcriber bundles the platform executable to provide managed ChatGPT sign-in and ephemeral assistance through Codex App Server.
 - Faster-Whisper and CTranslate2 — MIT License.
 - Hugging Face Hub, SentencePiece, Sherpa-ONNX, FlatBuffers, and Tokenizers — Apache License 2.0.
 - ONNX Runtime — MIT License.
