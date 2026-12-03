@@ -12,7 +12,7 @@ The harness opens three isolated Electron windows:
 
 Both windows contain the same random synthetic canary. On the local desktop, both must be visible. In a supported full-display capture path, the blue baseline must remain visible while the magenta window is absent. This control pair prevents a blank, wrong-display, or stopped capture from being mistaken for successful protection.
 
-The fixture exercises Electron and the operating system directly. Production policy/unit tests separately prove that Meeting Transcriber applies the same `setContentProtection` setting in Private mode. Neither layer alone proves the behavior of every packaged build or third-party capture client.
+The fixture exercises Electron and the operating system directly. Production policy/unit tests separately prove that psiu applies the same `setContentProtection` setting in Private mode. Neither layer alone proves the behavior of every packaged build or third-party capture client.
 
 ## Prerequisites
 

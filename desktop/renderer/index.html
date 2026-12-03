@@ -7,129 +7,30 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     >
-    <title>Meeting Transcriber</title>
+    <title>psiu</title>
     <link rel="icon" type="image/png" href="../build/icon.png">
+    <link rel="stylesheet" href="./theme.css">
     <link rel="stylesheet" href="./styles.css">
   </head>
   <body>
     <div class="app-shell">
       <header class="app-header">
         <div class="app-brand">
-          <img class="app-logo" src="../build/icon.png" width="48" height="48" alt="">
-          <div class="app-title-block">
-            <h1>Meeting Transcriber</h1>
-            <p><span class="privacy-mark" aria-hidden="true">●</span> Private on this device</p>
-          </div>
+          <img class="app-logo" src="./assets/mark.svg" width="36" height="36" alt="">
+          <h1>psiu</h1>
         </div>
         <div class="header-actions">
-          <button id="toggle-overlay" class="secondary-action header-overlay" type="button" hidden>Show overlay</button>
-          <button id="open-settings" class="secondary-action header-settings" type="button">Settings</button>
-          <div class="session-readout" aria-live="polite" aria-atomic="true">
-            <span id="session-dot" class="status-dot neutral" aria-hidden="true"></span>
-            <span id="session-status">Ready to start</span>
-            <time id="elapsed-time" datetime="PT0S">00:00:00</time>
+          <div class="view-tools" role="group" aria-label="Meeting views">
+            <button id="workspace-tab-copilot" class="view-action" type="button" aria-expanded="false" aria-controls="workspace-panel-copilot"><span data-icon="copilot"></span>Copilot</button>
+            <button id="workspace-tab-debrief" class="view-action" type="button" aria-expanded="false" aria-controls="workspace-panel-debrief"><span data-icon="debrief"></span>Debrief<span id="debrief-tab-indicator" class="debrief-tab-indicator" aria-hidden="true" hidden></span></button>
           </div>
+          <button id="toggle-overlay" class="icon-action" type="button" aria-label="Show companion" title="Show companion" aria-pressed="false" hidden><span data-icon="companion"></span></button>
+          <button id="open-settings" class="icon-action" type="button" aria-label="Settings" title="Settings"><span data-icon="settings"></span></button>
         </div>
       </header>
 
       <main class="workspace">
-        <section class="capture-ribbon" aria-label="Transcription controls">
-          <div class="capture-ribbon-status">
-            <span id="ribbon-status-dot" class="status-dot neutral" aria-hidden="true"></span>
-            <div>
-              <strong id="ribbon-status">Ready to start</strong>
-              <p id="ribbon-summary">Select sources and a local model before starting.</p>
-            </div>
-          </div>
-          <time id="ribbon-elapsed" class="capture-ribbon-elapsed" datetime="PT0S">00:00:00</time>
-          <p class="capture-ribbon-permission"><strong>Visible capture:</strong> start only when everyone has been informed and you have permission.</p>
-          <button id="toggle-setup-rail" class="secondary-action setup-rail-toggle" type="button" aria-expanded="true" aria-controls="setup-rail">Hide setup</button>
-          <button id="session-action" class="primary-action capture-ribbon-action" type="button" aria-keyshortcuts="Control+Enter">Start transcription</button>
-        </section>
         <div class="workspace-columns">
-          <aside id="setup-rail" class="setup-rail" aria-label="Meeting setup">
-        <section class="setup-panel" aria-labelledby="sources-heading">
-          <div class="source-area">
-            <div class="section-heading">
-              <div>
-                <h2 id="sources-heading">Audio sources</h2>
-                <p>Select at least one source. No video is recorded.</p>
-              </div>
-            </div>
-            <div class="source-grid">
-              <label class="source-card" for="source-system">
-                <input id="source-system" type="checkbox" checked>
-                <span class="source-copy">
-                  <strong>Meeting audio</strong>
-                  <span id="source-system-status" class="source-status" data-state="idle">
-                    <span class="mini-dot" aria-hidden="true"></span>
-                    Ready to request
-                  </span>
-                </span>
-              </label>
-              <label class="source-card" for="source-microphone">
-                <input id="source-microphone" type="checkbox" checked>
-                <span class="source-copy">
-                  <strong>Your microphone</strong>
-                  <span id="source-microphone-status" class="source-status" data-state="idle">
-                    <span class="mini-dot" aria-hidden="true"></span>
-                    Ready to request
-                  </span>
-                </span>
-              </label>
-            </div>
-          </div>
-
-          <div class="engine-area" aria-labelledby="engine-heading">
-            <div class="engine-heading-row">
-              <h2 id="engine-heading">Transcription</h2>
-              <span id="engine-status" class="engine-status" data-state="idle">Waiting to start</span>
-            </div>
-            <div class="engine-fields">
-              <label class="compact-field" for="model-select">
-                <span>Model</span>
-                <select id="model-select" aria-describedby="model-helper"></select>
-              </label>
-              <label class="compact-field" for="language-select">
-                <span>Language</span>
-                <select id="language-select" aria-describedby="language-help">
-                  <option value="auto" selected>Auto-detect</option>
-                  <option value="en">English</option>
-                  <option value="pt">Portuguese</option>
-                </select>
-              </label>
-            </div>
-            <p id="model-helper" class="field-help">Loading the verified model catalog…</p>
-            <p id="language-help" class="field-help" hidden>English is fixed for this model.</p>
-            <div id="model-progress" class="model-progress" aria-live="polite" aria-atomic="true" hidden>
-              <span id="model-progress-label">Preparing the selected local model…</span>
-              <progress id="model-progress-bar" max="1" aria-labelledby="model-progress-label"></progress>
-            </div>
-          </div>
-
-        </section>
-
-        <section class="meeting-context-bar" aria-labelledby="meeting-profile-heading">
-          <div class="meeting-profile-field">
-            <label for="meeting-profile-select" id="meeting-profile-heading">Meeting profile</label>
-            <select id="meeting-profile-select" aria-describedby="meeting-profile-description meeting-profile-limitations"></select>
-          </div>
-          <div class="meeting-profile-summary">
-            <strong id="meeting-profile-name">General</strong>
-            <p id="meeting-profile-description">Concise help for a broad range of meetings.</p>
-            <p id="meeting-profile-limitations" class="profile-limitations">Suggestions should be adapted and verified before you use them.</p>
-          </div>
-          <div class="context-pack-summary">
-            <div>
-              <strong>Private context</strong>
-              <p id="selected-context-packs">No context packs selected for the next meeting.</p>
-            </div>
-            <button id="manage-context-packs" class="secondary-action" type="button">Manage…</button>
-          </div>
-          <p id="meeting-context-lock-note" class="meeting-context-lock-note" hidden>Profile and private context are frozen for this meeting. Stop before changing them.</p>
-        </section>
-          </aside>
-
         <div class="notice-stack">
           <div id="app-alert" class="app-alert" role="status" aria-live="polite" hidden></div>
           <div id="translation-warning" class="app-alert" data-tone="warning" role="status" aria-live="polite" hidden></div>
@@ -140,53 +41,51 @@
             <div class="transcript-title-block">
               <h2 id="transcript-heading">Live transcript</h2>
               <span id="translation-status" class="translation-status" hidden></span>
-              <p>Draft text appears lighter until confirmed.</p>
             </div>
-            <div class="transcript-actions" aria-label="Transcript actions">
-              <button id="copy-transcript" class="secondary-action" type="button" disabled>Copy</button>
-              <button id="save-transcript" class="secondary-action" type="button" disabled>Save copy…</button>
-              <button id="clear-transcript-view" class="secondary-action" type="button" aria-pressed="false" disabled>Clear transcript view…</button>
+            <div class="transcript-actions" role="group" aria-label="Transcript actions">
+              <button id="quick-translation" class="toolbar-action" type="button" aria-haspopup="dialog" title="English to Brazilian Portuguese"><span data-icon="translate"></span><span id="quick-translation-label">Translate</span></button>
+              <span class="action-divider" aria-hidden="true"></span>
+              <button id="copy-transcript" class="icon-action" type="button" aria-label="Copy transcript" title="Copy transcript" disabled><span data-icon="copy"></span></button>
+              <button id="save-transcript" class="icon-action" type="button" aria-label="Save transcript copy" title="Save transcript copy" disabled><span data-icon="download"></span></button>
             </div>
           </header>
-          <div id="transcript-scroll" class="transcript-scroll">
+          <div id="transcript-scroll" class="transcript-scroll" role="region" aria-label="Transcript text" tabindex="0">
             <div id="empty-transcript" class="empty-transcript">
-              <strong>Your conversation will appear here.</strong>
-              <span>Start transcription and speak normally in your meeting.</span>
+              <span id="permission-gate-icon" class="permission-gate-icon" data-icon="shield" hidden></span>
+              <img class="voice-trace" src="./assets/voice-trace.svg" width="264" height="84" alt="">
+              <strong id="empty-transcript-title">Start a transcript</strong>
+              <p id="empty-transcript-hint">Follow the conversation here as people speak.</p>
             </div>
             <div id="cleared-transcript" class="empty-transcript transcript-cleared" hidden>
-              <strong>Transcript view cleared.</strong>
-              <span>The underlying local text remains available for debrief sources. Use Restore transcript view to show it again.</span>
+              <strong>Transcript view cleared</strong>
+              <p>Your local text is still available for the debrief. Restore the view to see it here.</p>
             </div>
             <div id="transcript-content" class="transcript-content" aria-live="off" aria-label="Transcript segments"></div>
             <div id="transcript-announcement" class="sr-only" aria-live="polite" aria-atomic="true"></div>
           </div>
-          <footer id="privacy-note" class="privacy-note">Audio is never saved. Final text stays here until you save it or start another meeting.</footer>
+          <footer class="transcript-footer">
+            <div class="privacy-line"><span data-icon="shield"></span><p id="privacy-note" class="privacy-note">Audio is never saved.</p></div>
+            <button id="clear-transcript-view" class="secondary-action" type="button" aria-pressed="false" disabled>Clear transcript view…</button>
+          </footer>
         </section>
 
-        <aside class="insight-rail" aria-label="Meeting workspace">
-          <div class="workspace-tabs" role="tablist" aria-label="Meeting workspace tabs">
-            <button id="workspace-tab-copilot" class="workspace-tab" type="button" role="tab" aria-selected="true" aria-controls="workspace-panel-copilot" tabindex="0">Copilot</button>
-            <button id="workspace-tab-debrief" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-panel-debrief" tabindex="-1">
-              <span>Debrief</span>
-              <span id="debrief-tab-indicator" class="debrief-tab-indicator" aria-hidden="true" hidden></span>
-            </button>
-          </div>
-          <div id="workspace-panel-copilot" class="workspace-tab-panel" role="tabpanel" aria-labelledby="workspace-tab-copilot">
+        <aside id="insight-pane" class="insight-rail" aria-label="Meeting assistance" hidden>
+          <button id="close-insight" class="icon-action pane-close" type="button" aria-label="Close pane" title="Close pane"><span data-icon="close"></span></button>
+          <div id="workspace-panel-copilot" class="workspace-tab-panel" role="region" aria-labelledby="workspace-tab-copilot" hidden>
         <section id="assist-panel" class="assist-panel" aria-labelledby="assist-heading">
           <header class="assist-header">
             <div>
-              <h2 id="assist-heading">Meeting Copilot</h2>
-              <p>Ask about finalized transcript text. Nothing is sent until you choose Send.</p>
+              <h2 id="assist-heading">Copilot</h2>
             </div>
             <span id="assist-state-badge" class="assist-state-badge" hidden></span>
           </header>
 
           <div id="assist-empty" class="assist-empty">
-            <p id="assist-empty-message">Start transcription to use meeting assistance.</p>
+            <p id="assist-empty-message">Start transcription to give Copilot some context.</p>
+            <button id="configure-assist" class="assist-text-action" type="button" hidden>Set up Copilot</button>
           </div>
 
           <div id="assist-collapsed" class="assist-collapsed" hidden>
-            <p>Audio, draft text, and unconfirmed text are never included.</p>
             <div class="assist-collapsed-actions">
               <button id="expand-assist" class="primary-assist-action" type="button" aria-expanded="false" aria-controls="assist-expanded">Ask a question</button>
               <button id="dismiss-assist-collapsed" class="assist-text-action" type="button">Dismiss</button>
@@ -194,61 +93,18 @@
           </div>
 
           <div id="assist-expanded" class="assist-expanded" hidden>
-            <section class="assist-context-card" aria-labelledby="assist-context-heading">
-              <div>
-                <h3 id="assist-context-heading">Using finalized transcript text from this meeting</h3>
-                <p id="assist-context-summary">No finalized context is available yet.</p>
-              </div>
-              <button id="review-assist-context" class="secondary-action" type="button">Review context</button>
-            </section>
-
-            <div id="assist-quick-actions" class="assist-quick-actions" aria-label="Suggested question starters"></div>
-
-            <div id="assist-provider-availability" class="assist-provider-availability" role="status" aria-live="polite" aria-atomic="true" hidden>
-              <p id="assist-provider-message"></p>
-              <button id="open-assist-settings" class="secondary-action" type="button">Open Settings</button>
-            </div>
-
-            <div class="assist-question-field">
-              <label for="assist-question">What would you like help with?</label>
-              <textarea
-                id="assist-question"
-                rows="3"
-                maxlength="1000"
-                placeholder="For example: What is the strongest next point to make?"
-                aria-describedby="assist-question-help assist-question-validation assist-question-count"
-              ></textarea>
-              <div class="assist-field-meta">
-                <p id="assist-question-help">Your question is sent only when you choose Send.</p>
-                <span id="assist-question-count" hidden>0 / 1,000</span>
-              </div>
-              <p id="assist-question-validation" class="assist-validation" role="alert" hidden></p>
-            </div>
-
-            <section class="assist-consent-card" aria-labelledby="assist-consent-heading">
-              <div>
-                <h3 id="assist-consent-heading">Send this context to ChatGPT?</h3>
-                <p id="assist-disclosure">Provider disclosure is loading.</p>
-                <p id="assist-request-preview" class="assist-request-preview">Request context preview is loading.</p>
-              </div>
-              <label class="assist-consent-row" for="assist-consent">
-                <input id="assist-consent" type="checkbox" aria-describedby="assist-disclosure assist-policy-version">
-                <span>I understand and want to send this context for this meeting.</span>
-              </label>
-              <p id="assist-policy-version" class="assist-policy-version"></p>
-              <div id="assist-provider-links" class="provider-links" aria-label="ChatGPT provider information"></div>
-            </section>
-
             <div id="assist-progress" class="assist-progress" role="status" aria-live="polite" aria-atomic="true" hidden>
               <span class="assist-progress-mark" aria-hidden="true"></span>
-              <span>Thinking with finalized transcript…</span>
+              <span>Asking ChatGPT…</span>
+              <button id="cancel-assist" class="secondary-action" type="button" hidden>Cancel</button>
             </div>
             <div id="assist-message" class="assist-message" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 
             <section id="assist-result" class="assist-result" aria-labelledby="assist-result-heading" hidden>
               <header class="assist-result-header">
                 <div>
-                  <h3 id="assist-result-heading">Assistance</h3>
+                  <h3 id="assist-result-heading">Copilot response</h3>
+                  <p id="assist-sent-question" class="sent-question"></p>
                   <p id="assist-result-context"></p>
                 </div>
                 <span id="assist-result-state" class="assist-result-state"></span>
@@ -268,41 +124,79 @@
               </div>
             </section>
 
+            <section class="assist-context-card" aria-labelledby="assist-context-heading">
+              <div>
+                <h3 id="assist-context-heading">Meeting context</h3>
+                <p id="assist-context-summary">No finalized context is available yet.</p>
+              </div>
+              <button id="review-assist-context" class="secondary-action" type="button">Review context</button>
+            </section>
+
+            <details class="assist-starters"><summary>Suggested questions</summary><div id="assist-quick-actions" class="assist-quick-actions" aria-label="Suggested question starters"></div></details>
+
+            <div id="assist-provider-availability" class="assist-provider-availability" role="status" aria-live="polite" aria-atomic="true" hidden>
+              <p id="assist-provider-message"></p>
+              <button id="open-assist-settings" class="secondary-action" type="button">Open settings</button>
+            </div>
+
+            <div class="assist-question-field">
+              <label for="assist-question">Your question</label>
+              <textarea
+                id="assist-question"
+                rows="3"
+                maxlength="1000"
+                placeholder="What did we agree to do next?"
+                aria-describedby="assist-question-validation assist-question-count"
+              ></textarea>
+              <div class="assist-field-meta">
+                <span id="assist-question-count" hidden>0 / 1,000</span>
+              </div>
+              <p id="assist-question-validation" class="assist-validation" role="alert" hidden></p>
+            </div>
+
+            <div class="assist-sharing">
+              <label class="assist-consent-row" for="assist-consent">
+                <input id="assist-consent" type="checkbox" aria-describedby="assist-context-summary">
+                <span>Share meeting context with ChatGPT for this meeting.</span>
+              </label>
+              <button id="assist-privacy-settings" class="assist-text-action" type="button">Sharing details</button>
+              <p id="assist-send-blocked" class="assist-validation" role="status" hidden></p>
+            </div>
+
             <footer class="assist-footer">
               <button id="dismiss-assist" class="secondary-action" type="button">Dismiss</button>
-              <button id="cancel-assist" class="secondary-action" type="button" hidden>Cancel</button>
-              <button id="send-assist" class="primary-assist-action" type="button" disabled>Send to ChatGPT</button>
+              <button id="send-assist" class="primary-assist-action" type="button" disabled><span data-icon="send"></span>Send to ChatGPT</button>
             </footer>
           </div>
         </section>
           </div>
-          <div id="workspace-panel-debrief" class="workspace-tab-panel debrief-panel" role="tabpanel" aria-labelledby="workspace-tab-debrief" hidden>
+          <div id="workspace-panel-debrief" class="workspace-tab-panel debrief-panel" role="region" aria-labelledby="workspace-tab-debrief" hidden>
             <header class="debrief-header">
               <div>
-                <p class="debrief-eyebrow">Local meeting memory</p>
                 <h2>Meeting debrief</h2>
               </div>
               <span id="debrief-state-badge" class="debrief-state-badge" data-state="empty">No debrief yet</span>
             </header>
 
-            <section class="debrief-local-boundary" aria-labelledby="debrief-local-boundary-title">
-              <strong id="debrief-local-boundary-title">Generated on this device</strong>
-              <p>Created on this device from finalized original transcript text. Nothing is sent automatically. Portuguese translations stay with the transcript and are not used to create debrief claims.</p>
-            </section>
-
             <div id="debrief-status" class="debrief-status" role="status" aria-live="polite" aria-atomic="true">
-              <p id="debrief-status-message">Stop a meeting to create a local debrief.</p>
+              <p id="debrief-status-message">After transcription stops, create a debrief on this device.</p>
             </div>
 
-            <div class="debrief-actions" aria-label="Debrief actions">
-              <button id="generate-debrief" class="primary-assist-action debrief-generate" type="button" disabled>Generate local debrief</button>
+            <button id="generate-debrief" class="primary-assist-action debrief-generate" type="button" disabled>Generate local debrief</button>
+
+            <div id="debrief-sections" class="debrief-sections" aria-busy="false"></div>
+
+            <section class="debrief-local-boundary" aria-labelledby="debrief-local-boundary-title">
+              <strong id="debrief-local-boundary-title">Generated on this device</strong>
+              <p>The debrief uses finalized original text. Portuguese translations stay in the transcript. Nothing is sent automatically.</p>
+            </section>
+
+            <div class="debrief-actions" role="group" aria-label="Export and clear debrief">
               <button id="copy-debrief" class="secondary-action" type="button" disabled>Copy Markdown</button>
               <button id="save-debrief" class="secondary-action" type="button" disabled>Export Markdown…</button>
               <button id="clear-debrief" class="secondary-action danger-action" type="button" disabled>Clear debrief…</button>
               <button id="delete-debrief-source-data" class="secondary-action danger-action" type="button" disabled>Delete debrief source data…</button>
             </div>
-
-            <div id="debrief-sections" class="debrief-sections" aria-busy="false"></div>
 
             <footer class="debrief-footer">
               Review local extracts and observations before sharing. Edits stay in this view. Nothing is emailed, posted, or turned into tasks automatically.
@@ -310,20 +204,75 @@
           </div>
         </aside>
         </div>
+
+        <section class="capture-ribbon" aria-label="Transcription controls">
+          <div class="capture-ribbon-status">
+            <span id="ribbon-status-dot" class="status-dot neutral" aria-hidden="true"></span>
+            <div>
+              <strong id="ribbon-status" role="status">Ready to start</strong>
+              <p id="ribbon-summary">Checking audio sources</p>
+            </div>
+          </div>
+          <div class="capture-transport">
+            <button id="meeting-setup-button" class="toolbar-action" type="button" aria-haspopup="dialog" title="Meeting setup"><span data-icon="sliders"></span>Meeting setup</button>
+            <time id="ribbon-elapsed" class="capture-ribbon-elapsed" datetime="PT0S">00:00:00</time>
+            <button id="session-action" class="primary-action capture-ribbon-action" type="button" aria-describedby="ribbon-summary" aria-keyshortcuts="Control+Enter Meta+Enter">Start transcription</button>
+          </div>
+          <div id="model-progress" class="model-progress" aria-live="polite" aria-atomic="true" hidden>
+            <span id="model-progress-label">Preparing the selected local model…</span>
+            <progress id="model-progress-bar" max="1" aria-labelledby="model-progress-label"></progress>
+          </div>
+        </section>
       </main>
     </div>
+
+    <dialog id="audio-permissions-dialog" aria-labelledby="audio-permissions-title" aria-describedby="audio-permissions-intro">
+      <header class="permission-header">
+        <div>
+          <h2 id="audio-permissions-title" tabindex="-1">Audio permissions</h2>
+          <p id="audio-permissions-intro">Allow the audio sources you want in your transcript.</p>
+        </div>
+        <button id="close-audio-permissions" class="icon-action" type="button" aria-label="Close audio permissions" title="Close"><span data-icon="close"></span></button>
+      </header>
+      <ul class="permission-list" aria-label="Audio sources">
+        <li id="permission-system-row" class="permission-row">
+          <span class="permission-source-icon" data-icon="wave"></span>
+          <div class="permission-source"><strong>Meeting audio</strong><p>Sound playing on your computer</p></div>
+          <div class="permission-controls">
+            <span class="permission-status" aria-live="polite"><span data-icon="check" hidden></span><span id="permission-system-status">Needs access check</span></span>
+            <button id="permission-system-action" type="button" class="secondary-action">Check access</button>
+            <button id="permission-system-settings" type="button" class="permission-link" hidden>Open Settings</button>
+          </div>
+        </li>
+        <li id="permission-microphone-row" class="permission-row">
+          <span class="permission-source-icon" data-icon="mic"></span>
+          <div class="permission-source"><strong>Your microphone</strong><p>Your side of the conversation</p></div>
+          <div class="permission-controls">
+            <span class="permission-status" aria-live="polite"><span data-icon="check" hidden></span><span id="permission-microphone-status">Needs access</span></span>
+            <button id="permission-microphone-action" type="button" class="secondary-action">Allow microphone</button>
+            <button id="permission-microphone-settings" type="button" class="permission-link" hidden>Open Settings</button>
+          </div>
+        </li>
+      </ul>
+      <p id="permission-note" class="permission-note" role="status">The audio check is brief. Nothing is saved or transcribed.</p>
+      <footer class="settings-dialog-footer permission-footer">
+        <button id="permission-choose-sources" class="permission-link" type="button">Change audio sources</button>
+        <button id="permission-done" class="primary-dialog-action" type="button" disabled>Done</button>
+      </footer>
+    </dialog>
 
     <dialog id="assist-context-dialog" class="assist-context-dialog" aria-labelledby="assist-context-dialog-title" aria-describedby="assist-context-dialog-description">
       <div class="assist-context-dialog-content">
         <header class="settings-dialog-header">
           <div>
             <h2 id="assist-context-dialog-title">Review context</h2>
-            <p id="assist-context-dialog-description">This read-only view shows the finalized context available now. Send freezes a fresh exact pack immediately before your request.</p>
+            <p id="assist-context-dialog-description">Review the transcript and private context selected for ChatGPT. Send uses the latest finalized text.</p>
           </div>
           <button id="close-assist-context-top" class="secondary-action dialog-close" type="button" aria-label="Close context review">Close</button>
         </header>
         <div class="assist-context-dialog-body">
           <p id="assist-context-dialog-summary" class="assist-context-dialog-summary"></p>
+          <p id="assist-request-preview" class="assist-request-preview"></p>
           <div id="assist-context-private-summary" class="assist-context-private-summary"></div>
           <ol id="assist-context-list" class="assist-context-list"></ol>
           <p id="assist-context-dialog-empty" class="assist-context-dialog-empty" hidden>No finalized transcript context is available.</p>
@@ -375,7 +324,7 @@
             </label>
             <label for="context-pack-name">
               <span>Name</span>
-              <input id="context-pack-name" type="text" maxlength="120" required placeholder="For example: Q3 product facts">
+              <input id="context-pack-name" type="text" maxlength="120" required placeholder="Q3 product facts">
             </label>
             <label for="context-pack-content">
               <span>Local text or Markdown</span>
@@ -400,14 +349,98 @@
         <header class="settings-dialog-header">
           <div>
             <h2 id="settings-title">Settings</h2>
-            <p id="settings-description">Configure the local engine, app behavior, translation, speaker labels, and transcript saving.</p>
+            <p id="settings-description">Choose how psiu works on this device.</p>
           </div>
           <button id="close-settings-top" class="secondary-action dialog-close" type="button" aria-label="Close settings">Close</button>
         </header>
 
+        <div class="settings-layout">
+          <nav class="settings-nav" aria-label="Settings sections">
+            <button class="settings-jump" type="button" data-target="meeting-setup-heading"><span data-icon="sliders"></span>Meeting setup</button>
+            <button class="settings-jump" type="button" data-target="engine-settings-heading"><span data-icon="cpu"></span>Local engine</button>
+            <button class="settings-jump" type="button" data-target="provider-settings-heading"><span data-icon="copilot"></span>AI assistance</button>
+            <button class="settings-jump" type="button" data-target="sharing-settings-heading"><span data-icon="shield"></span>Copilot privacy</button>
+            <button class="settings-jump" type="button" data-target="app-behavior-settings-heading"><span data-icon="corner"></span>App behavior</button>
+            <button id="settings-overlay-jump" class="settings-jump" type="button" data-target="overlay-settings-heading" hidden><span data-icon="companion"></span>Overlay &amp; shortcuts</button>
+            <button class="settings-jump" type="button" data-target="translation-settings-heading"><span data-icon="translate"></span>Translation</button>
+            <button class="settings-jump" type="button" data-target="speaker-settings-heading"><span data-icon="speakers"></span>Speaker labels</button>
+            <button class="settings-jump" type="button" data-target="saving-settings-heading"><span data-icon="folder"></span>Transcript saving</button>
+          </nav>
+          <div class="settings-scroll">
+        <section class="settings-section meeting-setup" aria-labelledby="meeting-setup-heading">
+          <h3 id="meeting-setup-heading" tabindex="-1">Meeting setup</h3>
+          <section class="source-area" aria-labelledby="sources-heading">
+            <h2 id="sources-heading">Audio sources</h2>
+            <div class="source-grid">
+              <label class="source-card" for="source-system">
+                <span data-icon="monitor"></span>
+                <span class="source-copy">
+                  <strong>Meeting audio</strong>
+                  <span id="source-system-status" class="source-status" data-state="idle">
+                    <span class="mini-dot" aria-hidden="true"></span>
+                    Ready
+                  </span>
+                </span>
+                <input id="source-system" type="checkbox" aria-label="Meeting audio" aria-describedby="source-help source-system-status" checked>
+              </label>
+              <label class="source-card" for="source-microphone">
+                <span data-icon="mic"></span>
+                <span class="source-copy">
+                  <strong>Your microphone</strong>
+                  <span id="source-microphone-status" class="source-status" data-state="idle">
+                    <span class="mini-dot" aria-hidden="true"></span>
+                    Ready
+                  </span>
+                </span>
+                <input id="source-microphone" type="checkbox" aria-label="Your microphone" aria-describedby="source-microphone-status" checked>
+              </label>
+            </div>
+            <p id="source-help" class="field-help">Meeting audio includes sound from all apps. No video is recorded.</p>
+            <button id="open-audio-permissions" class="toolbar-action permission-settings-entry" type="button" aria-haspopup="dialog"><span data-icon="shield"></span>Audio permissions</button>
+          </section>
+
+          <section class="engine-area" aria-labelledby="engine-heading">
+            <div class="engine-heading-row">
+              <h2 id="engine-heading">Transcription</h2>
+              <span id="engine-status" class="engine-status" data-state="idle">Waiting to start</span>
+            </div>
+            <label class="compact-field" for="model-select">
+              <span>Model</span>
+              <select id="model-select" aria-describedby="model-helper"></select>
+            </label>
+            <p id="model-helper" class="field-help">Loading the model catalog…</p>
+            <label class="compact-field" for="language-select">
+              <span>Language</span>
+              <select id="language-select" aria-describedby="language-help">
+                <option value="auto" selected>Auto-detect</option>
+                <option value="en">English</option>
+                <option value="pt">Portuguese</option>
+              </select>
+            </label>
+            <p id="language-help" class="field-help" hidden>English is fixed for this model.</p>
+          </section>
+
+          <details class="meeting-context-bar">
+            <summary>Copilot context</summary>
+            <div class="meeting-context-fields">
+              <label class="compact-field" for="meeting-profile-select">
+                <span>Meeting profile</span>
+                <select id="meeting-profile-select" aria-describedby="meeting-profile-description meeting-profile-limitations"></select>
+              </label>
+              <p id="meeting-profile-description" class="field-help">Concise help for a broad range of meetings.</p>
+              <p id="meeting-profile-limitations" class="field-help">Suggestions should be adapted and verified before you use them.</p>
+              <div class="context-pack-summary">
+                <button id="manage-context-packs" class="secondary-action" type="button">Manage private context</button>
+                <p id="selected-context-packs" class="field-help">No packs selected</p>
+              </div>
+              <p id="meeting-context-lock-note" class="field-help meeting-context-lock-note" hidden>Stop transcription to change the profile or private context.</p>
+            </div>
+          </details>
+        </section>
+
         <section class="settings-section" aria-labelledby="engine-settings-heading">
           <div>
-            <h3 id="engine-settings-heading">Local engine</h3>
+            <h3 id="engine-settings-heading" tabindex="-1">Local engine</h3>
             <p>Check the private transcription engine installed on this device.</p>
           </div>
           <div id="engine-setup-card" class="engine-setup-card" data-state="checking" tabindex="-1">
@@ -426,7 +459,7 @@
 
         <section class="settings-section" aria-labelledby="provider-settings-heading">
           <div>
-            <h3 id="provider-settings-heading">AI assistance</h3>
+            <h3 id="provider-settings-heading" tabindex="-1">AI assistance</h3>
             <p id="provider-settings-description">Optionally use a hosted AI model to help with finalized transcript text. Local transcription stays separate.</p>
           </div>
           <fieldset class="choice-group" aria-describedby="provider-settings-description provider-feedback">
@@ -465,25 +498,33 @@
                 <button id="disconnect-chatgpt" class="secondary-action danger-action" type="button" hidden>Sign out</button>
               </div>
             </div>
-            <p>Connect opens OpenAI's secure sign-in page in your browser. The bundled Codex runtime manages sign-in and token refresh in the operating-system credential store; Meeting Transcriber's renderer never receives those credentials.</p>
+            <p>Connect opens OpenAI's secure sign-in page in your browser. The bundled Codex runtime manages sign-in and token refresh in the operating-system credential store; psiu's renderer never receives those credentials.</p>
             <div class="provider-model-summary">
               <strong>Assistance model</strong>
               <p id="provider-model-status">A compatible model is selected automatically after sign-in.</p>
             </div>
             <p>This connection is only for explicit Copilot requests. It does not read your ChatGPT conversations, custom GPTs, apps, or connectors.</p>
-            <div class="provider-disclosure" aria-live="polite">
-              <strong id="provider-disclosure-title">Provider disclosure</strong>
-              <p id="provider-disclosure-summary">Provider information loads when Settings opens.</p>
-              <div id="provider-disclosure-links" class="provider-links"></div>
-            </div>
           </div>
           <p id="provider-feedback" class="provider-feedback" role="status" aria-live="polite" aria-atomic="true"></p>
           <p id="provider-lock-note" class="settings-lock-note" hidden>Stop the meeting to change AI assistance settings.</p>
         </section>
 
+        <section class="settings-section" aria-labelledby="sharing-settings-heading">
+          <div>
+            <h3 id="sharing-settings-heading" tabindex="-1">Copilot privacy</h3>
+            <p>Transcription and translation run on this device. You decide when to ask ChatGPT for help.</p>
+          </div>
+          <div class="provider-disclosure">
+            <strong id="provider-disclosure-title">What ChatGPT receives</strong>
+            <p id="provider-disclosure-summary">Each Send shares your question, meeting profile, selected private context and finalized transcript. Audio and translations stay on this device.</p>
+            <p id="provider-policy-version"></p>
+            <div id="provider-disclosure-links" class="provider-links"></div>
+          </div>
+        </section>
+
         <section class="settings-section" aria-labelledby="app-behavior-settings-heading">
           <div>
-            <h3 id="app-behavior-settings-heading">App behavior</h3>
+            <h3 id="app-behavior-settings-heading" tabindex="-1">App behavior</h3>
             <p>Choose how the window and sign-in launch behave. These options never start audio capture.</p>
           </div>
           <fieldset class="choice-group">
@@ -492,7 +533,7 @@
               <input id="close-behavior-quit" name="close-behavior" type="radio" value="quit" checked>
               <span>
                 <strong>Quit app</strong>
-                <small>Stops any active transcription safely, then closes Meeting Transcriber.</small>
+                <small>Stops any active transcription safely, then closes psiu.</small>
               </span>
             </label>
             <label class="choice-row" for="close-behavior-tray">
@@ -512,7 +553,7 @@
           </label>
           <label class="toggle-row" for="launch-at-startup">
             <span>
-              <strong>Launch Meeting Transcriber when I sign in</strong>
+              <strong>Launch psiu when I sign in</strong>
               <small>Starts hidden in the <span data-tray-location>notification area</span>. Transcription never starts automatically.</small>
             </span>
             <input id="launch-at-startup" type="checkbox">
@@ -523,7 +564,7 @@
 
         <section id="overlay-settings-section" class="settings-section overlay-settings-section" aria-labelledby="overlay-settings-heading" hidden>
           <div>
-            <h3 id="overlay-settings-heading">Overlay and shortcuts</h3>
+            <h3 id="overlay-settings-heading" tabindex="-1">Overlay and shortcuts</h3>
             <p>Keep a compact, overt meeting view on screen. It always shows capture status; it does not make this app invisible to meeting software.</p>
           </div>
           <div id="overlay-status" class="overlay-status" role="status" aria-live="polite">Overlay controls are loading.</div>
@@ -558,7 +599,7 @@
 
         <section class="settings-section" aria-labelledby="translation-settings-heading">
           <div>
-            <h3 id="translation-settings-heading">Translation</h3>
+            <h3 id="translation-settings-heading" tabindex="-1">Translation</h3>
             <p>Optionally translate finalized English into Brazilian Portuguese on this device.</p>
           </div>
           <label class="toggle-row" for="translation-toggle">
@@ -570,11 +611,12 @@
           </label>
           <p id="translation-availability" class="translation-availability" hidden>Translation is unavailable in this build.</p>
           <p id="translation-disclosure" class="translation-disclosure" hidden></p>
+          <p id="translation-lock-note" class="settings-lock-note" hidden>Stop transcription to change translation for the next meeting.</p>
         </section>
 
         <section class="settings-section" aria-labelledby="speaker-settings-heading">
           <div>
-            <h3 id="speaker-settings-heading">Speaker labels</h3>
+            <h3 id="speaker-settings-heading" tabindex="-1">Speaker labels</h3>
             <p>Detect anonymous speakers locally for this meeting. This is not voice identification.</p>
           </div>
           <label class="toggle-row" for="diarization-toggle">
@@ -588,7 +630,7 @@
 
         <section class="settings-section" aria-labelledby="saving-settings-heading">
           <div>
-            <h3 id="saving-settings-heading">Transcript saving</h3>
+            <h3 id="saving-settings-heading" tabindex="-1">Transcript saving</h3>
             <p>Choose where completed transcripts are saved.</p>
           </div>
           <div class="folder-setting">
@@ -608,6 +650,8 @@
           </label>
           <p id="settings-lock-note" class="settings-lock-note" hidden>Stop the meeting to change settings.</p>
         </section>
+          </div>
+        </div>
 
         <footer class="settings-dialog-footer">
           <button id="close-settings" class="primary-dialog-action" type="button">Done</button>
@@ -633,12 +677,12 @@
         <header class="settings-dialog-header">
           <div>
             <h2 id="session-consent-title">Start local transcription?</h2>
-            <p id="session-consent-description">This starts capture from the sources you selected and processes speech with the local transcription engine. Audio is not saved.</p>
+            <p id="session-consent-description">psiu will transcribe your selected audio sources on this device. Audio is never saved.</p>
           </div>
           <button id="close-session-consent-top" class="secondary-action dialog-close" type="button" aria-label="Close start transcription confirmation">Close</button>
         </header>
-        <p class="session-consent-notice"><strong>Before starting:</strong> make sure everyone in the meeting knows transcription is on and that you have permission to capture the selected sources.</p>
-        <p class="session-consent-provider-note">This is separate from Copilot. No transcript or private context is sent to ChatGPT unless you later review the provider disclosure and choose Send.</p>
+        <p class="session-consent-notice">Make sure everyone knows you are transcribing and has given permission.</p>
+        <p class="session-consent-provider-note">Sending text to ChatGPT needs a separate approval.</p>
         <footer class="settings-dialog-footer">
           <button id="cancel-session-consent" class="secondary-action" type="button">Cancel</button>
           <button id="confirm-session-consent" class="primary-dialog-action" type="button">I have permission — start</button>

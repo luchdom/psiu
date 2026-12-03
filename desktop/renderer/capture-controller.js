@@ -51,6 +51,7 @@ export class CaptureController {
     this.interruptionReported = false;
     const attempt = {
       acquired: new Map(),
+      notices: new Map(),
       cancelled: false,
       reason: null,
       signal,
@@ -67,7 +68,9 @@ export class CaptureController {
         this.onActivityChange(this.active);
       }
       if (selection.microphone) {
-        attempt.acquired.set("microphone", await this.acquire("microphone", attempt));
+        attempt.acquired.set("microphone", await this.acquire("microphone", attempt, {
+          cancelSystemEcho: Boolean(selection.system)
+        }));
         this.onActivityChange(this.active);
       }
 
@@ -78,7 +81,7 @@ export class CaptureController {
       for (const [track, stream] of attempt.acquired) {
         this.assertAttemptCurrent(attempt);
         try {
-          await this.attach(track, stream, () => this.assertAttemptCurrent(attempt));
+          await this.attach(track, stream, () => this.assertAttemptCurrent(attempt), attempt.notices.get(track));
           this.assertAttemptCurrent(attempt);
         } catch (error) {
           this.assertAttemptCurrent(attempt);
@@ -104,12 +107,16 @@ export class CaptureController {
     }
   }
 
-  async acquire(track, attempt) {
+  async acquire(track, attempt, requestOptions = {}) {
     this.assertAttemptCurrent(attempt);
     this.onSourceState(track, "requesting", "Waiting for permission…");
     let stream;
     try {
-      stream = await this.requesters[track]();
+      stream = await this.requesters[track]({
+        ...requestOptions,
+        assertCurrent: () => this.assertAttemptCurrent(attempt),
+        onNotice: (message) => attempt.notices.set(track, message)
+      });
     } catch (error) {
       this.assertAttemptCurrent(attempt);
       const issue = describeCaptureError(error, track);
@@ -125,10 +132,10 @@ export class CaptureController {
     return stream;
   }
 
-  async attach(track, stream, assertCurrent = () => {}) {
+  async attach(track, stream, assertCurrent = () => {}, captureMessage = "Capturing") {
     assertCurrent();
     const audioTrack = stream.getAudioTracks()[0];
-    if (!audioTrack) {
+    if (!audioTrack || audioTrack.readyState === "ended") {
       stopMediaStream(stream);
       throw captureError(track, "source_unavailable");
     }
@@ -204,7 +211,7 @@ export class CaptureController {
       this.sources.set(track, source);
       if (source.muted) this.observeTrackMute(source);
       else this.armPacketStallWatchdog(source);
-      this.onSourceState(track, "capturing", "Capturing");
+      this.onSourceState(track, "capturing", captureMessage);
     } catch (error) {
       const registered = this.sources.get(track);
       if (source) this.cleanupSourceMonitoring(source);
@@ -440,11 +447,7 @@ export function describeCaptureError(error, track) {
       return captureError(track, "source_unavailable");
     case "NotReadableError":
     case "AbortError":
-      return new MeetingCaptureError(
-        "input_unavailable",
-        `${sourceName} could not be opened. Close other apps that are using this input, then try again.`,
-        track
-      );
+      return captureError(track, "input_unavailable");
     default:
       return new MeetingCaptureError(
         "capture_failed",
@@ -463,9 +466,13 @@ export class MeetingCaptureError extends Error {
   }
 }
 
-async function requestSystemAudio() {
+export async function requestSystemAudio() {
   if (!navigator.mediaDevices?.getDisplayMedia) throw captureError("system", "source_unavailable");
-  const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+  const stream = await navigator.mediaDevices.getDisplayMedia({
+    video: true,
+    audio: true,
+    systemAudio: "include"
+  });
   // Chromium requires a video track for getDisplayMedia. It is never observed or stored.
   for (const videoTrack of stream.getVideoTracks()) videoTrack.stop();
   if (stream.getAudioTracks().length === 0) {
@@ -475,9 +482,9 @@ async function requestSystemAudio() {
   return stream;
 }
 
-async function requestMicrophone() {
+async function requestMicrophone({ cancelSystemEcho = false, assertCurrent = () => {}, onNotice = () => {} } = {}) {
   if (!navigator.mediaDevices?.getUserMedia) throw captureError("microphone", "source_unavailable");
-  return navigator.mediaDevices.getUserMedia({
+  const constraints = {
     video: false,
     audio: {
       channelCount: 1,
@@ -485,20 +492,60 @@ async function requestMicrophone() {
       noiseSuppression: true,
       autoGainControl: true
     }
-  });
+  };
+  if (!cancelSystemEcho) return navigator.mediaDevices.getUserMedia(constraints);
+
+  let stream;
+  try {
+    // Boolean true can cancel only this browser's output. External meeting apps
+    // need Chromium's system-loopback reference, explicitly selected by "all".
+    stream = await navigator.mediaDevices.getUserMedia({
+      ...constraints,
+      audio: { ...constraints.audio, echoCancellation: { exact: "all" } }
+    });
+  } catch (error) {
+    assertCurrent();
+    if (error?.name !== "OverconstrainedError" || error.constraint !== "echoCancellation") throw error;
+    stream = await navigator.mediaDevices.getUserMedia(constraints);
+    onNotice("Capturing · use headphones to avoid speaker echo");
+    return stream;
+  }
+
+  try {
+    assertCurrent();
+    if (stream.getAudioTracks()[0]?.getSettings?.()?.echoCancellation !== "all") {
+      throw new MeetingCaptureError(
+        "echo_cancellation_unavailable",
+        "System-wide echo cancellation could not be confirmed. Restart the app and try again.",
+        "microphone"
+      );
+    }
+    onNotice("Capturing · system-wide echo cancellation");
+    return stream;
+  } catch (error) {
+    stopMediaStream(stream);
+    throw error;
+  }
 }
 
 function captureError(track, code) {
+  const macAudioPermission = "In System Settings → Privacy & Security → Screen & System Audio Recording, allow system audio for psiu, then quit and reopen psiu.";
+  const mac = globalThis.navigator?.userAgentData?.platform === "macOS";
+  const checkOutput = "Check that a sound output is selected, then try again.";
   const messages = {
     system: {
-      permission_denied: "Allow screen and audio capture in system settings, then try again.",
-      source_unavailable: "Meeting audio is unavailable. Check the system capture permission.",
+      permission_denied: mac ? macAudioPermission : "Allow system audio recording in system settings, then try again.",
+      source_unavailable: `Meeting audio is unavailable. ${mac ? macAudioPermission : checkOutput}`,
+      input_unavailable: mac
+        ? `Meeting audio could not start. Check your sound output. ${macAudioPermission}`
+        : `Meeting audio could not start. ${checkOutput}`,
       input_interrupted: "Meeting audio was interrupted. Start a new transcription.",
       audio_context_suspended: "Meeting audio processing could not start. Try again."
     },
     microphone: {
-      permission_denied: "Allow microphone access in system settings, then try again.",
+      permission_denied: "Allow microphone access in system settings, then restart the app and try again.",
       source_unavailable: "No available microphone was found.",
+      input_unavailable: "The microphone could not start. Check the selected input in sound settings, then try again.",
       input_interrupted: "The microphone was interrupted. Check the connection, then start again.",
       audio_context_suspended: "Microphone processing could not start. Try again."
     }

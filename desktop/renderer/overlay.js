@@ -113,12 +113,12 @@ function renderSuggestion(assist) {
   renderedSuggestionSignature = signature;
   elements.suggestion.replaceChildren();
   elements.suggestion.dataset.state = assist.state;
+  elements.suggestion.hidden = !assist.suggestion && !["working", "error"].includes(assist.state);
+  if (elements.suggestion.hidden) return;
   if (!assist.suggestion) {
     const message = assist.state === "working"
       ? "Generating the response you requested in the workspace…"
-      : assist.state === "error"
-        ? "The last assistance request failed. Your local transcript continues normally."
-        : "Suggestions you explicitly request in the workspace will appear here.";
+      : "The last assistance request failed. Your local transcript continues normally.";
     elements.suggestion.append(emptyParagraph(message));
     return;
   }

@@ -184,7 +184,7 @@ export class CodexAppServerClient extends EventEmitter {
     if (!ALLOWED_METHODS.has(method)) {
       throw new CodexAppServerError(
         "app_server_method_rejected",
-        "Meeting Transcriber rejected an unsupported Codex operation."
+        "psiu rejected an unsupported Codex operation."
       );
     }
     await this.start();
@@ -232,7 +232,7 @@ export class CodexAppServerClient extends EventEmitter {
     } catch {
       throw new CodexAppServerError(
         "app_server_unavailable",
-        "The ChatGPT assistance runtime could not start. Reinstall Meeting Transcriber.",
+        "The ChatGPT assistance runtime could not start. Reinstall psiu.",
         { retryable: true }
       );
     }
@@ -265,7 +265,7 @@ export class CodexAppServerClient extends EventEmitter {
       await this.#sendRequest("initialize", {
         clientInfo: {
           name: "meeting_transcriber",
-          title: "Meeting Transcriber",
+          title: "psiu",
           version: this.clientVersion
         },
         capabilities: { experimentalApi: false }
@@ -401,7 +401,7 @@ export class CodexAppServerClient extends EventEmitter {
     try {
       child.stdin.write(`${JSON.stringify({
         id: message.id,
-        error: { code: -32_601, message: "Unsupported by Meeting Transcriber" }
+        error: { code: -32_601, message: "Unsupported by psiu" }
       })}\n`);
     } catch {
       // The security event below still terminates the active provider turn.

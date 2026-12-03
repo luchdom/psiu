@@ -225,9 +225,9 @@ class TranslationTests(unittest.TestCase):
             for name, data in extracted_contents.items()
         ])
         converted_contents = {
-            "config.json": b"config",
+            "config.json": b'{\r\n  "setting": true\r\n}',
             "model.bin": b"converted",
-            "shared_vocabulary.json": b"vocabulary",
+            "shared_vocabulary.json": b'[\r\n  "token"\r\n]',
             "README.md": b"readme",
             "LICENSE": b"license",
             "source.spm": b"source",
@@ -261,7 +261,7 @@ class TranslationTests(unittest.TestCase):
                     raise RuntimeError("the converter must own output-directory creation")
                 root.mkdir()
                 for filename in ("config.json", "model.bin", "shared_vocabulary.json"):
-                    (root / filename).write_bytes(converted_contents[filename])
+                    (root / filename).write_bytes(converted_contents[filename].replace(b"\r\n", b"\n"))
 
         translator = LocalCTranslate2Translator(
             Path.cwd(),
@@ -279,24 +279,42 @@ class TranslationTests(unittest.TestCase):
                 sorted(converted_contents),
             )
             self.assertEqual((staging / "model.bin").read_bytes(), b"converted")
+            for filename in ("config.json", "shared_vocabulary.json"):
+                self.assertEqual((staging / filename).read_bytes(), converted_contents[filename])
         self.assertEqual(
             phases,
             ["downloading_translation", "verifying_translation", "converting_translation"],
         )
 
     def test_platform_gate_fails_before_provisioning(self) -> None:
-        spec = SimpleNamespace(id="translation", platforms=("win32-x64",))
+        spec = SimpleNamespace(id="translation", platforms=("win32-x64", "darwin-arm64"))
         manifest = SimpleNamespace(translation_model=lambda _mode: spec)
         provisioned = []
         translator = LocalCTranslate2Translator(
             Path.cwd(),
             manifest_provider=lambda: manifest,
             directory_provisioner=lambda **kwargs: provisioned.append(kwargs),
-            platform_key="darwin-arm64",
+            platform_key="darwin-x64",
         )
         with self.assertRaises(TranslationUnavailableError):
             translator.prepare()
         self.assertEqual(provisioned, [])
+
+    def test_converter_json_normalization_preserves_windows_bytes_and_binary_weights(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            expected = b'[\r\n  "escaped\\ntext"\r\n]'
+            for filename in ("config.json", "shared_vocabulary.json"):
+                (root / filename).write_bytes(expected)
+            weights = b"\x00\n\r\n\x01"
+            (root / "model.bin").write_bytes(weights)
+
+            translation._canonicalize_converter_json(root)
+            translation._canonicalize_converter_json(root)
+
+            for filename in ("config.json", "shared_vocabulary.json"):
+                self.assertEqual((root / filename).read_bytes(), expected)
+            self.assertEqual((root / "model.bin").read_bytes(), weights)
 
     def test_target_token_is_a_separate_piece_and_exact_512_piece_input_is_allowed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

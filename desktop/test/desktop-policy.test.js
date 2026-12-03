@@ -14,7 +14,7 @@ const manifestSource = await fs.readFile(
   "utf8"
 );
 const catalog = createModelCatalogFromJson(manifestSource, { platform: "win32", arch: "x64" });
-const unavailableCatalog = createModelCatalogFromJson(manifestSource, { platform: "darwin", arch: "arm64" });
+const unavailableCatalog = createModelCatalogFromJson(manifestSource, { platform: "darwin", arch: "x64" });
 
 test("backend start policy preserves allowlisted selections and owns runtime paths", () => {
   assert.deepEqual(createBackendStartOptions({
@@ -48,6 +48,18 @@ test("English-only models force English while speaker detection can be disabled"
   assert.equal(options.translation, "off");
   assert.equal(options.translation_model, null);
   assert.equal(options.diarization_model.startsWith(userDataPath), true);
+});
+
+test("Parakeet start policy selects the native runtime only through the Apple Silicon catalog", () => {
+  const mac = createModelCatalogFromJson(manifestSource, { platform: "darwin", arch: "arm64" });
+  const request = { model: "parakeet-ultra", language: "auto", diarization: true, translation: "en_to_pt_br" };
+  const options = createBackendStartOptions(request, { userDataPath, catalog: mac });
+  assert.equal(options.device, "ane");
+  assert.equal(options.compute, "default");
+  assert.equal(options.translation, "en_to_pt_br");
+  assert.equal(options.diarization, "online");
+  assert.equal(options.download_root, path.join(userDataPath, "models", "asr"));
+  assert.throws(() => createBackendStartOptions(request, { userDataPath, catalog }), /model is not supported/);
 });
 
 test("renderer cannot select arbitrary engines, runtime options, or model paths", () => {

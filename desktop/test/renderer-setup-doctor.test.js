@@ -6,11 +6,12 @@ const rendererUrl = new URL("../renderer/", import.meta.url);
 
 test("settings leads with a polite local-engine doctor and fixed remediation actions", async () => {
   const html = await readFile(new URL("index.html", rendererUrl), "utf8");
-  const localEngine = html.indexOf('id="engine-settings-heading">Local engine');
-  const speakerLabels = html.indexOf('id="speaker-settings-heading">Speaker labels');
+  const localEngine = html.indexOf('id="engine-settings-heading"');
+  const speakerLabels = html.indexOf('id="speaker-settings-heading"');
   const doctor = html.slice(html.indexOf('id="engine-setup-card"'), speakerLabels);
 
-  assert.match(html, /Configure the local engine, app behavior, translation, speaker labels, and transcript saving\./);
+  assert.match(html, /aria-label="Settings sections"/);
+  assert.match(html, /data-target="engine-settings-heading"><span data-icon="cpu"><\/span>Local engine</);
   assert.equal(localEngine > 0 && localEngine < speakerLabels, true);
   assert.match(doctor, /aria-live="polite"/);
   assert.doesNotMatch(doctor, /role="alert"/);
@@ -46,16 +47,20 @@ test("setup readiness fails closed and remediation stays state-specific", async 
   assert.doesNotMatch(app, /https?:\/\//);
 });
 
-test("ordinary Settings opening keeps keyboard focus in the first Local engine section", async () => {
+test("opening Settings focuses engine remediation when needed and supports section jumps", async () => {
   const app = await readFile(new URL("../renderer/app.js", import.meta.url), "utf8");
   const openSettings = app.slice(app.indexOf("function openSettings"), app.indexOf("function closeSettings"));
 
-  assert.match(openSettings, /focusEngineSetupRemediation\(\)/);
+  assert.match(openSettings, /if \(needsEngineSetup\) focusEngineSetupRemediation\(\)/);
+  assert.match(openSettings, /focusSettingsSection\(section \?\? \(needsEngineSetup \? "engine-settings-heading" : "meeting-setup-heading"\)\)/);
+  assert.match(openSettings, /querySelector\("\.settings-scroll"\)\.scrollTop = 0/);
+  assert.match(openSettings, /section\.classList\.toggle\("current-section", section === selected\)/);
+  assert.match(openSettings, /heading\.focus\(\{ preventScroll: true \}\)/);
   assert.doesNotMatch(openSettings, /chooseFolder\.focus\(\)/);
 });
 
 test("setup actions wrap at the dialog minimum width", async () => {
   const styles = await readFile(new URL("styles.css", rendererUrl), "utf8");
   assert.match(styles, /\.setup-actions,\s*\.folder-actions\s*\{[^}]*flex-wrap:\s*wrap;/s);
-  assert.match(styles, /\.setup-actions \.secondary-action\s*\{[^}]*flex:\s*1 1 150px;/s);
+  assert.match(styles, /\.setup-actions \.secondary-action\s*\{[^}]*max-width:\s*100%;/s);
 });

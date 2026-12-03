@@ -6,6 +6,8 @@ build/sidecar/
 build/pyinstaller/
 build/compliance/
 build/codex-runtime/
+native/fluidaudio-helper/.build/
+native/fluidaudio-helper/.swiftpm/
 
 backend/.venv/
 .venv/

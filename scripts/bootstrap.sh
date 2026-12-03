@@ -96,7 +96,7 @@ pnpm install --frozen-lockfile \
 pnpm run check \
   || fail "Desktop source checks failed. Fix the reported source error before starting the app." 4
 
-printf '%s\n' "Meeting Transcriber is ready. Run 'pnpm start' from $REPO_ROOT."
+printf '%s\n' "psiu is ready. Run 'pnpm start' from $REPO_ROOT."
 if [[ "${1:-}" == "--start" ]]; then
   pnpm start || fail "The app exited with a failure status." 5
 fi

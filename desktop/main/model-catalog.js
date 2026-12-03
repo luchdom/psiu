@@ -6,9 +6,9 @@ const MAX_MANIFEST_BYTES = 1_000_000;
 const MAX_DEPTH = 64;
 const MAX_CONTAINER_ITEMS = 10_000;
 const MAX_STRING_LENGTH = 20_000;
-const EXPECTED_ASR_COUNT = 14;
+const EXPECTED_ASR_COUNT = 15;
 const EXPECTED_TRANSLATION_SOURCE_MEMBER_COUNT = 13;
-const TRANSLATION_PLATFORM = "win32-x64";
+const TRANSLATION_PLATFORMS = Object.freeze(["win32-x64", "darwin-arm64"]);
 const TRANSLATION_ARCHIVE_ORIGIN = "https://object.pouta.csc.fi";
 const TRANSLATION_CONVERTER_VERSION = "4.8.1";
 const TIER_ORDER = Object.freeze(["very_light", "light", "balanced", "high", "very_high"]);
@@ -189,7 +189,9 @@ function validateManifest(value) {
 
 function buildCatalog(validated, { platform, arch }) {
   if (!/^(win32|darwin|linux)$/.test(platform) || !/^(x64|arm64)$/.test(arch)) invalid();
-  const models = validated.asrModels.map((model) => deepFreeze({
+  const models = validated.asrModels.filter((model) => (
+    model.id !== "parakeet-ultra" || (platform === "darwin" && arch === "arm64")
+  )).map((model) => deepFreeze({
     id: model.id,
     label: model.label,
     tier: model.tier,
@@ -241,9 +243,9 @@ function validateFile(value) {
 }
 
 function validateTranslationPlatforms(value) {
-  const candidates = array(value, 1, 1);
-  if (candidates[0] !== TRANSLATION_PLATFORM) invalid();
-  return [TRANSLATION_PLATFORM];
+  const candidates = array(value, TRANSLATION_PLATFORMS.length, TRANSLATION_PLATFORMS.length);
+  if (candidates.some((platform, index) => platform !== TRANSLATION_PLATFORMS[index])) invalid();
+  return [...TRANSLATION_PLATFORMS];
 }
 
 function safeId(value) {

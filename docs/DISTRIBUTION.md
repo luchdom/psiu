@@ -1,11 +1,13 @@
 # Standalone distribution
 
-Meeting Transcriber has two deliberately separate setup paths.
+psiu has two deliberately separate setup paths.
 
 - Contributors use `scripts/bootstrap.ps1` or `scripts/bootstrap.sh` and run the Python sidecar from `backend/.venv`.
 - End users install an Electron distribution containing a platform-native PyInstaller `onedir` sidecar and the exact platform Codex executable used for managed ChatGPT sign-in. They do not install Python, Codex, native Python packages, or repository scripts separately.
 
 Models are not inside the installer. The existing immutable manifest provisions only the selected ASR, speaker, or translation artifact on first use and verifies its exact size and SHA-256 before load.
+
+The application and release files use the name **psiu**. The application keeps its existing bundle identifier and adopts an earlier profile when one is present. The Dock and Finder display **psiu**. macOS packaging retains the bundled Codex executable’s upstream Developer ID signature so its pinned digest stays valid. If an earlier installation has a local profile, psiu reuses its settings, model cache and private context in place.
 
 ## Build commands
 
@@ -17,6 +19,8 @@ pnpm run dist
 ```
 
 Both commands install the directly pinned distribution-only tools in `backend/packaging/requirements-build.txt` into the project virtual environment, build the sidecar for the current OS/architecture, copy the exact `@openai/codex` `0.144.5` platform executable with a target/version/SHA-256 manifest, write `build/compliance/runtime-inventory.json`, generate `build/compliance/SBOM.cdx.json`, package Electron, and verify both runtimes from the packaged resources. `pack` produces an unpacked application; `dist` also produces the configured NSIS/ZIP or DMG/ZIP artifacts.
+
+Apple Silicon builds additionally require Swift 6.2+ and compile `native/fluidaudio-helper` against the checked-in Swift package lock. The sidecar resources include `meeting-transcriber-parakeet` and `FluidAudio-LICENSE.txt`; no Parakeet weights are bundled. The runtime inventory and SBOM record FluidAudio as a required native library. Distribution verification probes the helper in both build output and packaged resources without loading or downloading a model.
 
 The native build cannot be cross-compiled. Windows x64 and macOS ARM must each build on that platform. Release automation pins CPython 3.12.10; local developer builds accept the supported 3.12 series and record the actual embedded interpreter version in both inventory and SBOM.
 

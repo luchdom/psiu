@@ -27,7 +27,7 @@ test("installed Windows startup uses an OS login item with hidden launch", () =>
     electronApp,
     platform: "win32",
     isPackaged: true,
-    executablePath: "C:\\Program Files\\Meeting Transcriber\\Meeting Transcriber.exe"
+    executablePath: "C:\\Program Files\\psiu\\psiu.exe"
   });
 
   assert.equal(service.supported, true);
@@ -35,12 +35,12 @@ test("installed Windows startup uses an OS login item with hidden launch", () =>
   assert.equal(service.setEnabled(true), true);
   assert.deepEqual(electronApp.calls.at(-1), ["set", {
     openAtLogin: true,
-    path: "C:\\Program Files\\Meeting Transcriber\\Meeting Transcriber.exe",
+    path: "C:\\Program Files\\psiu\\psiu.exe",
     args: [HIDDEN_START_ARGUMENT]
   }]);
   assert.equal(service.isEnabled(), true);
   assert.deepEqual(electronApp.calls.at(-1), ["get", {
-    path: "C:\\Program Files\\Meeting Transcriber\\Meeting Transcriber.exe",
+    path: "C:\\Program Files\\psiu\\psiu.exe",
     args: [HIDDEN_START_ARGUMENT]
   }]);
 });

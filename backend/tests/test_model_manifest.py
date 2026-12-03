@@ -33,6 +33,7 @@ class ModelManifestTests(unittest.TestCase):
         self.assertRegex(manifest.asr_model("small").revision, r"^[0-9a-f]{40}$")
         self.assertRegex(manifest.speaker_model().file.sha256, r"^[0-9a-f]{64}$")
         translation = manifest.translation_model("en_to_pt_br")
+        self.assertEqual(translation.platforms, ("win32-x64", "darwin-arm64"))
         self.assertEqual(len(translation.source.members), 13)
         self.assertEqual(translation.conversion.version, "4.8.1")
         self.assertEqual(translation.conversion.target_token, ">>pob<<")
@@ -66,7 +67,7 @@ class ModelManifestTests(unittest.TestCase):
     def test_exact_model_and_translation_source_counts_are_enforced(self) -> None:
         payload = copy.deepcopy(self.payload)
         payload["asr_models"].pop()
-        with self.assertRaisesRegex(ManifestError, "exactly 14"):
+        with self.assertRaisesRegex(ManifestError, f"exactly {EXPECTED_ASR_MODEL_COUNT}"):
             self._load(payload)
 
         payload = copy.deepcopy(self.payload)
@@ -107,6 +108,20 @@ class ModelManifestTests(unittest.TestCase):
                 payload = copy.deepcopy(self.payload)
                 payload["asr_models"][0]["files"][0]["path"] = unsafe
                 with self.assertRaisesRegex(ManifestError, "safe|Windows"):
+                    self._load(payload)
+
+    def test_translation_platforms_are_exactly_the_verified_targets(self) -> None:
+        for platforms in (
+            ["win32-x64"],
+            ["darwin-arm64"],
+            ["win32-x64", "darwin-x64"],
+            ["darwin-arm64", "win32-x64"],
+            ["win32-x64", "darwin-arm64", "linux-arm64"],
+        ):
+            with self.subTest(platforms=platforms):
+                payload = copy.deepcopy(self.payload)
+                payload["translation_models"][0]["platforms"] = platforms
+                with self.assertRaisesRegex(ManifestError, "platforms"):
                     self._load(payload)
 
     def test_translation_conversion_and_source_are_fixed(self) -> None:

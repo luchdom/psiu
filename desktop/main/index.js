@@ -8,14 +8,17 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   powerMonitor,
   safeStorage,
   screen,
   session,
   shell,
+  systemPreferences,
   Tray
 } from "electron";
 import path from "node:path";
+import { existsSync, statSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BackendController, STOP_TIMEOUT_MS } from "./backend-controller.js";
 import { BackendSetupManager } from "./backend-setup.js";
@@ -30,6 +33,7 @@ import {
   getWindowMinimizeAction
 } from "./close-lifecycle.js";
 import { createBackendStartOptions, validateRendererSettingsPatch } from "./desktop-policy.js";
+import { audioSettingsUrl, authorizeCapturePermission, hasCapturePermission, microphoneAccessStatus } from "./capture-permissions.js";
 import { loadModelCatalog } from "./model-catalog.js";
 import {
   DEFAULT_SETTINGS,
@@ -252,9 +256,15 @@ function createWindow() {
     minWidth: 820,
     minHeight: 600,
     show: false,
-    title: "Meeting Transcriber",
+    title: "psiu",
     icon: applicationIcon,
-    backgroundColor: "#f5f6f8",
+    backgroundColor: process.platform === "darwin" ? "#00000000" : "#0b1018",
+    ...(process.platform === "darwin" && {
+      titleBarStyle: "hiddenInset",
+      trafficLightPosition: { x: 16, y: 24 },
+      vibrancy: "under-window",
+      visualEffectState: "active"
+    }),
     autoHideMenuBar: true,
     webPreferences: {
       preload: preloadEntry,
@@ -367,6 +377,7 @@ function createApplicationTray() {
     Tray,
     Menu,
     nativeImage,
+  nativeTheme,
     platform: process.platform,
     showWindow: showMainWindow,
     requestStop: requestTrayStop,
@@ -753,25 +764,48 @@ function configureMediaCapture() {
   const appSession = session.defaultSession;
   const allowedPermissions = new Set(["media", "display-capture"]);
   appSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => (
-    webContents === mainWindow?.webContents
-      && webContents.getURL() === rendererUrl
-      && details.isMainFrame
-      && allowedPermissions.has(permission)
-      && isTrustedFileOrigin(requestingOrigin)
+    hasCapturePermission({
+      platform: process.platform,
+      permission,
+      details,
+      systemPreferences,
+      isTrusted: () => webContents === mainWindow?.webContents
+        && !webContents.isDestroyed()
+        && webContents.getURL() === rendererUrl
+        && details.isMainFrame
+        && allowedPermissions.has(permission)
+        && isTrustedFileOrigin(requestingOrigin)
+    })
   ));
   appSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    const trusted = webContents === mainWindow?.webContents
+    const isTrusted = () => webContents === mainWindow?.webContents
+      && !webContents.isDestroyed()
       && webContents.getURL() === rendererUrl
       && isTrustedRendererPermissionRequest(permission, details, rendererUrl);
-    callback(trusted);
+    void authorizeCapturePermission({
+      platform: process.platform,
+      permission,
+      details,
+      isTrusted,
+      systemPreferences
+    }).then(callback);
   });
 
   appSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    if (!isTrustedRendererFrame(request.frame)
+        || !isTrustedFileOrigin(request.securityOrigin)
+        || !request.audioRequested
+        || !supportsSystemAudio(process.platform, process.getSystemVersion())) {
+      callback(null);
+      return;
+    }
+    if (process.platform === "darwin") {
+      // getDisplayMedia requires video. Using psiu's own frame avoids opening
+      // the physical display; the separate loopback device supplies system audio.
+      callback({ video: request.frame, audio: "loopback" });
+      return;
+    }
     try {
-      if (!isTrustedRendererFrame(request.frame) || !isTrustedFileOrigin(request.securityOrigin) || !request.audioRequested) {
-        callback({});
-        return;
-      }
       const sources = await desktopCapturer.getSources({
         types: ["screen"],
         thumbnailSize: { width: 1, height: 1 },
@@ -780,22 +814,44 @@ function configureMediaCapture() {
       const primaryDisplayId = String(screen.getPrimaryDisplay().id);
       const source = sources.find((candidate) => candidate.display_id === primaryDisplayId) ?? sources[0];
       if (!source || !isTrustedRendererFrame(request.frame)) {
-        callback({});
+        callback(null);
         return;
       }
-      if (process.platform === "win32") {
-        callback({ video: source, audio: "loopback" });
-      } else {
-        // On macOS the native picker below owns ScreenCaptureKit system audio.
-        callback({ video: source });
-      }
+      callback({ video: source, audio: "loopback" });
     } catch {
-      callback({});
+      callback(null);
     }
-  }, { useSystemPicker: process.platform === "darwin" });
+  // Electron 44's native picker returns only video, dropping the requested audio.
+  }, { useSystemPicker: false });
 }
 
 function registerIpc() {
+  // A locally rebuilt Mac app can have a new signing identity at the same version.
+  const buildStamp = app.isPackaged ? statSync(app.getAppPath(), { throwIfNoEntry: false })?.mtimeMs : "development";
+  const permissionScope = [process.platform, process.getSystemVersion(), app.getVersion(), buildStamp].join("/");
+  ipcMain.handle("meeting:audio-permissions", (event, ...args) => {
+    if (!isTrustedIpcEvent(event) || args.length) return unauthorizedResult();
+    return { ok: true, microphone: microphoneAccessStatus(process.platform, systemPreferences), scope: permissionScope };
+  });
+  ipcMain.handle("meeting:request-microphone", async (event, ...args) => {
+    if (!isTrustedIpcEvent(event) || args.length || process.platform !== "darwin" || settingsAreLocked()) return unauthorizedResult();
+    const granted = await authorizeCapturePermission({
+      platform: process.platform, permission: "media", details: { mediaTypes: ["audio"] },
+      isTrusted: () => isTrustedIpcEvent(event) && !settingsAreLocked(), systemPreferences
+    });
+    return { ok: true, granted };
+  });
+  ipcMain.handle("meeting:open-audio-settings", async (event, source, ...args) => {
+    if (!isTrustedIpcEvent(event) || args.length || settingsAreLocked()) return unauthorizedResult();
+    const url = audioSettingsUrl(process.platform, source);
+    if (!url) return { ok: false };
+    try {
+      await shell.openExternal(url);
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  });
   ipcMain.handle("meeting:start", async (event, options, assistSelection, ...args) => {
     if (!isTrustedIpcEvent(event)) return unauthorizedResult();
     let startTransitionBegan = false;
@@ -1926,6 +1982,32 @@ function incompleteStopMessage(reason) {
   return "The transcript did not finalize completely. Automatic saving was skipped. Review the visible text; Save copy exports completed segments only.";
 }
 
+// An upgrade keeps the same local models, settings, authentication and private context.
+// Respect explicitly selected profiles, including isolated test and preview windows.
+const appData = app.getPath("appData");
+const defaultProfile = path.join(appData, "psiu");
+function hasMeetingData(directory) {
+  return ["settings.json", "models", "meeting-context-packs.json", "chatgpt-codex", "overlay-settings.json"]
+    .some((entry) => existsSync(path.join(directory, entry)));
+}
+
+if (app.getPath("userData") === defaultProfile && !app.commandLine.hasSwitch("user-data-dir")
+    && !hasMeetingData(defaultProfile)) {
+  const previousNames = app.isPackaged
+    ? ["Meeting Transcriber", "meeting-transcriber-desktop"]
+    : ["meeting-transcriber-desktop", "Meeting Transcriber"];
+  const previousName = previousNames.find((name) => hasMeetingData(path.join(appData, name)));
+  if (previousName) {
+    // Electron initializes its macOS Safe Storage service using the app name.
+    // Retain the old keychain identity while the native service starts.
+    if (process.platform === "darwin") app.setName(previousName);
+    const previousProfile = path.join(appData, previousName);
+    app.setPath("userData", previousProfile);
+    app.setPath("sessionData", previousProfile);
+  }
+}
+nativeTheme.themeSource = "dark";
+
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
 if (!hasSingleInstanceLock) {
@@ -1934,6 +2016,8 @@ if (!hasSingleInstanceLock) {
   app.on("second-instance", () => showMainWindow());
 
   app.whenReady().then(async () => {
+    app.setName("psiu");
+    if (process.platform === "darwin" && !app.isPackaged) app.dock?.setIcon(applicationIcon);
     if (process.platform === "win32") app.setAppUserModelId("com.luchdom.meetingtranscriber");
     runtimeLifecycle.bindPowerMonitor(powerMonitor);
     startupService = createStartupService({

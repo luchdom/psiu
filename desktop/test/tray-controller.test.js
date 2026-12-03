@@ -113,7 +113,7 @@ test("tray actions never start capture and recording keeps a timer and Stop acti
   clock += 65_000;
   tick();
   assert.equal(controller.state, "transcribing");
-  assert.equal(trayInstance.toolTip, "Meeting Transcriber — Recording 00:01:05");
+  assert.equal(trayInstance.toolTip, "psiu — Recording 00:01:05");
   assert.equal(trayInstance.title, " REC 00:01:05");
   assert.ok(trayInstance.menu.find(({ label }) => label === "Stop transcription"));
 
@@ -145,7 +145,7 @@ test("tray menus always expose Show and explicit Quit", () => {
       requestStop: () => {},
       requestQuit: () => {}
     });
-    assert.ok(menu.find(({ label }) => label === "Show Meeting Transcriber"));
-    assert.ok(menu.find(({ label }) => label === "Quit Meeting Transcriber"));
+    assert.ok(menu.find(({ label }) => label === "Show psiu"));
+    assert.ok(menu.find(({ label }) => label === "Quit psiu"));
   }
 });

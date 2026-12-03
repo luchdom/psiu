@@ -30,6 +30,7 @@ for (const candidate of expected) {
 const inventory = JSON.parse(readFileSync(expected[1], "utf8"));
 const bom = JSON.parse(readFileSync(expected[2], "utf8"));
 verifyInventory(inventory, sidecarDirectory);
+verifyNativeRuntime(sidecarDirectory);
 verifyBom(bom, inventory);
 verifyCodexRuntime(codexExecutable, codexManifest);
 const probe = spawnSync(expected[0], ["--setup-probe"], {
@@ -103,6 +104,25 @@ function verifyPackagedResources() {
   }
   verifyBom(JSON.parse(readFileSync(packagedSbom, "utf8")), inventory);
   verifyCodexRuntime(packagedCodex, packagedCodexManifest);
+  verifyNativeRuntime(path.dirname(packagedSidecar));
+}
+
+function verifyNativeRuntime(runtimeRoot) {
+  if (inventory.target.platform !== "darwin" || inventory.target.arch !== "arm64") return;
+  const library = inventory.packagedRuntime.nativeLibraries?.find(({ name }) => name === "FluidAudio");
+  const executable = path.join(runtimeRoot, "meeting-transcriber-parakeet");
+  if (!library || library.evidencePath !== "meeting-transcriber-parakeet"
+    || library.license !== "Apache-2.0"
+    || !isPlainFileUnder(runtimeRoot, executable)
+    || !isPlainFileUnder(runtimeRoot, path.join(runtimeRoot, "FluidAudio-LICENSE.txt"))) {
+    throw new Error("The Apple Silicon distribution is missing its native Parakeet runtime or license.");
+  }
+  const probe = spawnSync(executable, ["--probe"], {
+    encoding: "utf8", timeout: 10_000, shell: false
+  });
+  if (probe.status !== 0 || JSON.parse(probe.stdout).protocol !== 1) {
+    throw new Error("The native Parakeet runtime probe failed.");
+  }
 }
 
 function verifyCodexRuntime(executablePath, manifestPath) {
@@ -183,6 +203,11 @@ function verifyBom(value, sourceInventory) {
   const codexReference = `pkg:npm/%40openai/codex@${CODEX_RUNTIME_VERSION}`;
   if (!requiredReferences.has(codexReference)) {
     throw new Error("The release SBOM does not identify the pinned Codex executable as required runtime.");
+  }
+  for (const library of sourceInventory.packagedRuntime.nativeLibraries ?? []) {
+    if (!requiredReferences.has(`pkg:generic/${library.name}@${library.version}`)) {
+      throw new Error("The release SBOM does not identify a bundled native library.");
+    }
   }
   const buildToolNames = new Set(
     (value.metadata?.tools?.components ?? []).map(({ name }) => normalizeName(name))

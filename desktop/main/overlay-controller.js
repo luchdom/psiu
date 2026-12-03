@@ -118,9 +118,9 @@ export function createOverlayController({
       frame: false,
       transparent: false,
       alwaysOnTop: true,
-      title: "Meeting Transcriber companion",
+      title: "psiu companion",
       icon,
-      backgroundColor: "#0b0f17",
+      backgroundColor: "#0b1018",
       autoHideMenuBar: true,
       webPreferences: {
         preload: preloadEntry,

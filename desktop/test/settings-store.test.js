@@ -15,7 +15,7 @@ const manifestSource = await fs.readFile(
   "utf8"
 );
 const catalog = createModelCatalogFromJson(manifestSource, { platform: "win32", arch: "x64" });
-const unavailableCatalog = createModelCatalogFromJson(manifestSource, { platform: "darwin", arch: "arm64" });
+const unavailableCatalog = createModelCatalogFromJson(manifestSource, { platform: "darwin", arch: "x64" });
 
 test("settings sanitization uses the runtime catalog and preserves multilingual language preference", () => {
   assert.deepEqual(sanitizeSettings(null, { catalog }), DEFAULT_SETTINGS);

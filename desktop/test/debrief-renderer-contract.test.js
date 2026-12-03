@@ -15,12 +15,13 @@ test("the debrief rail is local, original-only, complete, and overt about side e
 
   assert.match(html, /id="workspace-panel-debrief" class="workspace-tab-panel debrief-panel"/);
   assert.match(html, /Generated on this device/);
-  assert.match(html, /Created on this device from finalized original transcript text\. Nothing is sent automatically\. Portuguese translations stay with the transcript and are not used to create debrief claims\./);
+  assert.match(html, /The debrief uses finalized original text\. Portuguese translations stay in the transcript\. Nothing is sent automatically\./);
   assert.match(html, />Generate local debrief</);
   assert.match(html, />Copy Markdown</);
   assert.match(html, />Export Markdown…</);
   assert.match(html, />Clear debrief…</);
   assert.match(html, />Delete debrief source data…</);
+  assert.ok(html.indexOf('id="debrief-sections"') < html.indexOf('id="copy-debrief"'));
   assert.match(html, /Nothing is emailed, posted, or turned into tasks automatically\./);
 
   for (const title of [

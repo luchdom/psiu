@@ -32,6 +32,17 @@ EXPECTED_SETUP_COMPONENTS = {
 
 
 class CliTests(unittest.TestCase):
+    def test_default_model_runtime_and_explicit_legacy_engines_remain_selectable(self) -> None:
+        from meeting_transcriber.cli import main
+
+        for args, expected in [([], "LocalTranscriptionEngine"), (["--engine", "faster-whisper"], "FasterWhisperEngine"), (["--engine", "fake"], "FakeTranscriptionEngine")]:
+            with self.subTest(args=args), patch("meeting_transcriber.cli.configure_standard_streams_utf8"), patch("meeting_transcriber.cli.JsonlApplication") as application:
+                with patch(f"meeting_transcriber.cli.{expected}") as factory:
+                    self.assertEqual(main(args), 0)
+                    factory.assert_called_once_with()
+                    application.assert_called_once_with(factory.return_value)
+                    application.return_value.run.assert_called_once_with(sys.stdin, sys.stdout)
+
     def test_stream_configuration_tolerates_in_memory_text_streams(self) -> None:
         configure_standard_streams_utf8(io.StringIO(), io.StringIO())
 

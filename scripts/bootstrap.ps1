@@ -148,7 +148,7 @@ try {
         Stop-Bootstrap -Message "Desktop source checks failed. Fix the reported source error before starting the app." -ExitCode 4
     }
 
-    Write-Host "Meeting Transcriber is ready. Run 'pnpm start' from $repoRoot."
+    Write-Host "psiu is ready. Run 'pnpm start' from $repoRoot."
     if ($Start) {
         & pnpm start
         if ($LASTEXITCODE -ne 0) {

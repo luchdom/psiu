@@ -362,7 +362,7 @@ function sanitizeProviderFailure(error) {
     ["app_server_request_failed", "The ChatGPT assistance runtime could not complete the request."],
     ["provider_unavailable", "ChatGPT assistance is temporarily unavailable."],
     ["provider_request_aborted", "The assistance request was canceled."],
-    ["provider_tool_use_rejected", "ChatGPT attempted an operation that Meeting Transcriber does not allow."],
+    ["provider_tool_use_rejected", "ChatGPT attempted an operation that psiu does not allow."],
     ["provider_response_too_large", "ChatGPT returned more data than this request allows."],
     ["provider_output_too_large", "ChatGPT returned more text than this request allows."],
     ["provider_protocol_error", "ChatGPT returned an invalid assistance response."],

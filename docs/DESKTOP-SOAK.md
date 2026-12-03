@@ -28,7 +28,7 @@ Trying a blocked action increments the privacy-event count and prevents a releas
 
 - Run from the repository root on Windows or macOS.
 - Complete the normal source bootstrap first.
-- Close every other Meeting Transcriber window. The app's single-instance lock makes a second copy fail closed.
+- Close every other psiu window. The app's single-instance lock makes a second copy fail closed.
 - Prepare a live, non-confidential synthetic speech source. For example, use local OS text-to-speech or a browser speech generator reading an invented meeting script. Do not use a real meeting, customer data, work documents, private context, or a prerecorded confidential call.
 - For a release run, keep that synthetic source playing in real time for longer than 60 minutes. The harness measures actual time between the app's one successful Start and one successful Stop; a shorter or accelerated run cannot pass.
 

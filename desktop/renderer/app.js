@@ -1,4 +1,6 @@
+import { mountIcons } from "./assets/icons.js";
 import { CaptureController, CaptureStartCancelled, describeCaptureError } from "./capture-controller.js";
+import { createAudioPermissions } from "./audio-permissions.js";
 import { deriveTrayState, SessionState } from "./lib/session-state.js";
 import {
   AssistRequestAttempt,
@@ -34,7 +36,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   providerMode: "off"
 });
 const COMPONENT_LABELS = Object.freeze({
-  meeting_transcriber: "Meeting Transcriber backend",
+  meeting_transcriber: "psiu backend",
   faster_whisper: "faster-whisper",
   huggingface_hub: "Hugging Face Hub",
   sherpa_onnx: "sherpa-onnx"
@@ -112,16 +114,14 @@ const debrief = new DebriefStore();
 const segmentNodes = new Map();
 const announcedFinalIds = new Set();
 
+mountIcons();
+
 const elements = {
   action: byId("session-action"),
   ribbonStatusDot: byId("ribbon-status-dot"),
   ribbonStatus: byId("ribbon-status"),
   ribbonSummary: byId("ribbon-summary"),
   ribbonElapsed: byId("ribbon-elapsed"),
-  setupRailToggle: byId("toggle-setup-rail"),
-  sessionDot: byId("session-dot"),
-  sessionStatus: byId("session-status"),
-  elapsed: byId("elapsed-time"),
   alert: byId("app-alert"),
   translationWarning: byId("translation-warning"),
   engineStatus: byId("engine-status"),
@@ -141,17 +141,28 @@ const elements = {
   transcriptContent: byId("transcript-content"),
   transcriptAnnouncement: byId("transcript-announcement"),
   emptyTranscript: byId("empty-transcript"),
+  emptyTranscriptTitle: byId("empty-transcript-title"),
+  emptyTranscriptHint: byId("empty-transcript-hint"),
   clearedTranscript: byId("cleared-transcript"),
   privacyNote: byId("privacy-note"),
   copy: byId("copy-transcript"),
   save: byId("save-transcript"),
   clearTranscriptView: byId("clear-transcript-view"),
   settingsButton: byId("open-settings"),
+  meetingSetupButton: byId("meeting-setup-button"),
+  quickTranslation: byId("quick-translation"),
+  quickTranslationLabel: byId("quick-translation-label"),
+  insightPane: byId("insight-pane"),
+  insightClose: byId("close-insight"),
+  assistPrivacy: byId("assist-privacy-settings"),
+  assistSendBlocked: byId("assist-send-blocked"),
+  providerPolicyVersion: byId("provider-policy-version"),
   overlayToggle: byId("toggle-overlay"),
   settingsDialog: byId("settings-dialog"),
   settingsCloseTop: byId("close-settings-top"),
   settingsClose: byId("close-settings"),
   overlaySettingsSection: byId("overlay-settings-section"),
+  overlaySettingsJump: byId("settings-overlay-jump"),
   overlayStatus: byId("overlay-status"),
   overlayAccessible: byId("overlay-mode-accessible"),
   overlayPrivate: byId("overlay-mode-private"),
@@ -195,7 +206,6 @@ const elements = {
   providerFeedback: byId("provider-feedback"),
   providerLockNote: byId("provider-lock-note"),
   meetingProfile: byId("meeting-profile-select"),
-  meetingProfileName: byId("meeting-profile-name"),
   meetingProfileDescription: byId("meeting-profile-description"),
   meetingProfileLimitations: byId("meeting-profile-limitations"),
   selectedContextPacks: byId("selected-context-packs"),
@@ -221,6 +231,7 @@ const elements = {
   assistStateBadge: byId("assist-state-badge"),
   assistEmpty: byId("assist-empty"),
   assistEmptyMessage: byId("assist-empty-message"),
+  configureAssist: byId("configure-assist"),
   assistCollapsed: byId("assist-collapsed"),
   assistExpand: byId("expand-assist"),
   assistDismissCollapsed: byId("dismiss-assist-collapsed"),
@@ -235,14 +246,12 @@ const elements = {
   assistQuestionCount: byId("assist-question-count"),
   assistQuestionValidation: byId("assist-question-validation"),
   assistConsent: byId("assist-consent"),
-  assistDisclosure: byId("assist-disclosure"),
   assistRequestPreview: byId("assist-request-preview"),
-  assistPolicyVersion: byId("assist-policy-version"),
-  assistProviderLinks: byId("assist-provider-links"),
   assistProgress: byId("assist-progress"),
   assistMessage: byId("assist-message"),
   assistResult: byId("assist-result"),
   assistResultContext: byId("assist-result-context"),
+  assistSentQuestion: byId("assist-sent-question"),
   assistResultState: byId("assist-result-state"),
   assistStale: byId("assist-stale"),
   assistUseLatestContext: byId("use-latest-assist-context"),
@@ -339,13 +348,12 @@ let editingSpeakerId = null;
 let autoSaveRefreshPending = 0;
 let platformInfo = { startupSupported: false, trayLocation: "notification area" };
 let lastReportedTrayState = null;
-let activeWorkspaceTab = "copilot";
+let activeWorkspaceTab = null;
 let sessionConsentReturnTarget = null;
 let overlayStatus = null;
 let overlayStatusPromise = null;
 let overlayBusy = false;
 let overlayFeedback = null;
-let setupRailCollapsed = false;
 let transcriptViewCleared = false;
 let transcriptSessionId = null;
 let debriefContextAvailable = false;
@@ -360,6 +368,15 @@ const capture = new CaptureController({
   onActivityChange: () => renderSession(),
   onInterruption: (track, error) => void interruptSession(track, error)
 });
+const audioPermissions = createAudioPermissions({
+  bridge, selection: selectedSources, isBusy: () => state.active || Boolean(startPromise),
+  onChange: renderSession,
+  chooseSources: () => {
+    if (elements.settingsDialog.open) focusSettingsSection("meeting-setup-heading");
+    else openSettings("meeting-setup-heading");
+  }
+});
+byId("open-audio-permissions").addEventListener("click", audioPermissions.open);
 
 elements.action.addEventListener("click", () => {
   if (state.phase === "recording") void stopSession();
@@ -413,7 +430,8 @@ elements.assistExpand.addEventListener("click", () => void revealAssist({ focusQ
 elements.assistDismissCollapsed.addEventListener("click", dismissAssistForMeeting);
 elements.assistDismiss.addEventListener("click", dismissAssistForMeeting);
 elements.assistReviewContext.addEventListener("click", () => void openAssistContextReview());
-elements.assistOpenSettings.addEventListener("click", () => openSettings());
+elements.assistOpenSettings.addEventListener("click", () => openSettings("provider-settings-heading"));
+elements.configureAssist.addEventListener("click", () => openSettings("provider-settings-heading"));
 elements.assistQuestion.addEventListener("input", handleAssistQuestionInput);
 elements.assistConsent.addEventListener("change", () => void handleAssistConsentChange());
 elements.assistSend.addEventListener("click", () => void sendAssistRequest());
@@ -426,10 +444,16 @@ elements.assistClearResponse.addEventListener("click", () => void clearAssistRes
 elements.assistContextCloseTop.addEventListener("click", closeAssistContextReview);
 elements.assistContextBack.addEventListener("click", closeAssistContextReview);
 elements.assistContextUse.addEventListener("click", useReviewedAssistContext);
-for (const tab of elements.workspaceTabs) {
-  tab.addEventListener("click", () => setWorkspaceTab(tab.id.endsWith("debrief") ? "debrief" : "copilot"));
-  tab.addEventListener("keydown", handleWorkspaceTabKeydown);
+for (const button of elements.workspaceTabs) {
+  const view = button.id.endsWith("debrief") ? "debrief" : "copilot";
+  button.addEventListener("click", () => {
+    if (activeWorkspaceTab === view) closeInsightPane();
+    else if (view === "copilot") void revealAssist();
+    else setWorkspaceTab(view);
+  });
 }
+elements.insightClose.addEventListener("click", closeInsightPane);
+elements.assistPrivacy.addEventListener("click", () => openSettings("sharing-settings-heading"));
 elements.debriefGenerate.addEventListener("click", () => void generateLocalDebrief());
 elements.debriefCopy.addEventListener("click", () => void copyDebriefMarkdown());
 elements.debriefSave.addEventListener("click", () => void saveDebriefMarkdown());
@@ -439,7 +463,8 @@ elements.localDeleteCancel.addEventListener("click", () => resolveLocalDeleteReq
 elements.localDeleteConfirm.addEventListener("click", () => resolveLocalDeleteRequest(true));
 elements.settingsButton.addEventListener("click", () => openSettings());
 elements.overlayToggle.addEventListener("click", () => void toggleOverlayVisibility());
-elements.setupRailToggle.addEventListener("click", toggleSetupRail);
+elements.meetingSetupButton.addEventListener("click", () => openSettings("meeting-setup-heading"));
+elements.quickTranslation.addEventListener("click", () => openSettings("translation-settings-heading"));
 elements.settingsCloseTop.addEventListener("click", closeSettings);
 elements.settingsClose.addEventListener("click", closeSettings);
 elements.overlayAccessible.addEventListener("change", () => void updateOverlaySettingsFromForm());
@@ -458,7 +483,12 @@ elements.clearFolder.addEventListener("click", () => void clearTranscriptFolder(
 elements.openPythonDownload.addEventListener("click", () => void openPythonDownloadPage());
 elements.copySetupCommand.addEventListener("click", () => void copySetupCommand());
 elements.checkEngineSetup.addEventListener("click", () => void checkEngineSetup());
-elements.settingsDialog.addEventListener("close", () => elements.settingsButton.focus());
+elements.settingsDialog.addEventListener("close", () => {
+  if (document.activeElement === document.body) elements.settingsButton.focus();
+});
+for (const button of elements.settingsDialog.querySelectorAll(".settings-jump")) {
+  button.addEventListener("click", () => focusSettingsSection(button.dataset.target));
+}
 elements.sessionConsentDialog.addEventListener("close", () => {
   const returnTarget = sessionConsentReturnTarget;
   sessionConsentReturnTarget = null;
@@ -476,12 +506,17 @@ elements.assistContextDialog.addEventListener("close", () => {
   if (assistExpanded && !elements.assistReviewContext.disabled) elements.assistReviewContext.focus();
 });
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && activeWorkspaceTab && !document.querySelector("dialog[open]")) {
+    event.preventDefault();
+    closeInsightPane();
+    return;
+  }
   if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && event.target === elements.assistQuestion) {
     event.preventDefault();
     if (canSendAssistRequest()) void sendAssistRequest();
     return;
   }
-  if (event.ctrlKey
+  if ((event.ctrlKey || event.metaKey)
     && event.key === "Enter"
     && !isEditableShortcutTarget(event.target)
     && !event.target?.closest?.("dialog")
@@ -534,6 +569,7 @@ async function initialize() {
   ]);
 
   if (platformResult.status === "fulfilled") applyPlatform(platformResult.value);
+  await audioPermissions.refresh();
   if (settingsResult.status === "fulfilled" && settingsResult.value?.ok) {
     const catalog = sanitizeCatalogDto(settingsResult.value.catalog);
     if (catalog) {
@@ -802,7 +838,6 @@ function renderMeetingContextSetup() {
   }
   if (profile) elements.meetingProfile.value = profile.id;
   elements.meetingProfile.disabled = locked || profiles.length === 0;
-  elements.meetingProfileName.textContent = profile?.name ?? "Meeting profiles unavailable";
   elements.meetingProfileDescription.textContent = profile?.description
     ?? "Restart the app to reload the built-in meeting profiles.";
   elements.meetingProfileLimitations.textContent = profile?.limitations.join(" • ")
@@ -812,7 +847,7 @@ function renderMeetingContextSetup() {
   const selectedIds = new Set((selection?.contextPacks ?? []).map(({ id }) => id));
   const selected = assistLibrary.contextPacks.filter(({ id }) => selectedIds.has(id));
   elements.selectedContextPacks.textContent = selected.length === 0
-    ? "No context packs selected for this meeting."
+    ? "No packs selected"
     : `${selected.length} selected · ${selected.map(({ name }) => name).join(", ")}`;
   elements.manageContextPacks.disabled = locked;
   elements.meetingContextLockNote.hidden = !locked;
@@ -1021,6 +1056,8 @@ function clearContextPackFeedback() {
 }
 
 function applyPlatform(platform) {
+  audioPermissions.setPlatform(platform?.platform);
+  document.documentElement.classList.toggle("macos", platform?.platform === "darwin");
   platformInfo = {
     startupSupported: platform?.startupSupported === true,
     trayLocation: platform?.trayLocation === "menu bar" ? "menu bar" : "notification area"
@@ -1040,6 +1077,10 @@ function beginStartSession() {
     return null;
   }
   if (startPromise || settingsBusy || autoSaveRefreshPending > 0) return startPromise;
+  if (!audioPermissions.ready()) {
+    audioPermissions.open();
+    return null;
+  }
   const generation = startGate.begin();
   startPromise = startSession(generation).finally(() => {
     startPromise = null;
@@ -1047,8 +1088,14 @@ function beginStartSession() {
   return startPromise;
 }
 
-function openSessionConsent() {
+async function openSessionConsent() {
   if (state.active || startPromise || elements.sessionConsentDialog.open) return;
+  await audioPermissions.refresh();
+  if (state.active || startPromise || document.querySelector("dialog[open]")) return;
+  if (!audioPermissions.ready()) {
+    audioPermissions.open();
+    return;
+  }
   sessionConsentReturnTarget = document.activeElement instanceof HTMLElement ? document.activeElement : elements.action;
   elements.sessionConsentDialog.showModal();
   queueMicrotask(() => elements.sessionConsentConfirm.focus());
@@ -1093,7 +1140,7 @@ async function startSession(generation) {
     requestedAssistSelection = buildAssistSelectionForStart();
     activeAssistSelection = requestedAssistSelection;
     renderSession();
-    updateSelectedSourceStates(selection, "idle", "Waiting for the local model");
+    updateSelectedSourceStates(selection, "requesting", "Preparing the local model");
     await speakerRefreshPromise;
     await autoSaveRefreshQueue.whenIdle();
     assertCurrentStart(generation);
@@ -1159,6 +1206,9 @@ async function startSession(generation) {
     }
     const issue = describeStartError(error);
     state.fail(issue.code, issue.message);
+    if (["permission_denied", "input_unavailable", "source_unavailable"].includes(error.code)) {
+      audioPermissions.invalidate(error.track);
+    }
     showAlert(issue.message, "error");
     renderSession();
   }
@@ -1258,10 +1308,12 @@ async function interruptSession(track, error) {
   if (!state.active || state.phase === "stopping") return;
   const issue = describeCaptureError(error, track);
   await stopSession({ failure: issue });
+  if (issue.code === "input_interrupted") audioPermissions.invalidate(track);
   setSourceState(track, "error", issue.message);
 }
 
 async function stopForClose() {
+  audioPermissions.cancel();
   startGate.cancelAll();
   const speakerRefreshPromise = settleSpeakerRenameBeforeTransition();
   const cancelStartPromise = startPromise
@@ -1435,26 +1487,37 @@ function renderSession() {
     };
   }
 
-  elements.sessionStatus.textContent = presentation.text;
-  elements.sessionDot.className = `status-dot ${presentation.dot}`;
-  elements.ribbonStatus.textContent = presentation.text;
-  elements.ribbonStatusDot.className = `status-dot ${presentation.dot}`;
   const selectedModel = modelById.get(settings.model);
   const sourceCount = Number(elements.sourceSystem.checked) + Number(elements.sourceMicrophone.checked);
-  const sourceLabel = sourceCount === 2 ? "Meeting audio + microphone" : sourceCount === 1
-    ? (elements.sourceSystem.checked ? "Meeting audio" : "Microphone")
-    : "No source selected";
-  elements.ribbonSummary.textContent = `${sourceLabel} · ${selectedModel?.label ?? "Local model"}`;
+  if (!state.active && settingsReady && presentation.mode === "start" && sourceCount > 0 && !audioPermissions.ready()) {
+    presentation = { text: "Audio access needed", dot: "neutral", action: "Review permissions", disabled: false, mode: "permissions" };
+  }
+  const needsSource = presentation.mode === "start" && Boolean(modelCatalog) && sourceCount === 0;
+  const statusText = needsSource ? "Choose an audio source" : presentation.text;
+  if (elements.ribbonStatus.textContent !== statusText) {
+    elements.ribbonStatus.textContent = statusText;
+  }
+  const statusDot = presentation.dot === "recording" && state.phase !== "recording" ? "error" : presentation.dot;
+  elements.ribbonStatusDot.className = `status-dot ${statusDot}`;
+  const sourceLabel = sourceCount === 2 ? "Meeting audio + microphone"
+    : elements.sourceSystem.checked ? "Meeting audio" : "Microphone";
+  elements.ribbonSummary.textContent = sourceCount > 0
+    ? `${sourceLabel} · ${selectedModel?.label ?? "Local model"}`
+    : "Select at least one audio source to start";
   elements.action.textContent = presentation.action;
   elements.action.disabled = presentation.disabled
     || !settingsReady
     || settingsBusy
     || autoSaveRefreshPending > 0
-    || (presentation.mode === "start" && !modelCatalog);
+    || (presentation.mode === "start" && !modelCatalog)
+    || needsSource;
   elements.action.dataset.mode = presentation.mode;
   const locked = state.active;
+  byId("open-audio-permissions").disabled = locked || !settingsReady;
   elements.sourceSystem.disabled = locked || elements.sourceSystem.dataset.unsupported === "true";
   elements.sourceMicrophone.disabled = locked;
+  audioPermissions.render();
+  renderTranscriptPrompt(presentation.mode === "permissions");
   for (const button of elements.transcriptContent.querySelectorAll(".speaker-label-button")) {
     button.disabled = isSpeakerEditingLocked();
   }
@@ -1471,6 +1534,24 @@ function renderSession() {
   renderAssist();
 }
 
+function renderTranscriptPrompt(needsPermissions = elements.action.dataset.mode === "permissions") {
+  elements.emptyTranscript.dataset.permissions = String(needsPermissions);
+  byId("permission-gate-icon").hidden = !needsPermissions;
+  if (needsPermissions) {
+    elements.emptyTranscriptTitle.textContent = "Set up audio access";
+    elements.emptyTranscriptHint.textContent = "Review permissions for the sources you want to transcribe.";
+    return;
+  }
+  const [title, hint] = {
+    starting: ["Preparing transcription", "Text will appear here once recording begins."],
+    recording: ["Waiting for speech", "Text will appear here as your meeting continues."],
+    stopping: ["Finalizing the transcript", "The last words will appear here when processing finishes."],
+    stopped: ["No speech transcribed", "Check your audio sources before starting again."]
+  }[state.phase] ?? ["Start a transcript", "Follow the conversation here as people speak."];
+  elements.emptyTranscriptTitle.textContent = title;
+  elements.emptyTranscriptHint.textContent = hint;
+}
+
 function renderSettingsAvailability() {
   const locked = state.active || settingsBusy;
   const selectedModel = modelById.get(settings.model);
@@ -1484,6 +1565,7 @@ function renderSettingsAvailability() {
   elements.translation.disabled = locked || !translationAvailable;
   elements.translationAvailability.hidden = translationAvailable;
   elements.translationDisclosure.hidden = !translationAvailable || !elements.translation.checked;
+  byId("translation-lock-note").hidden = !state.active;
   elements.chooseFolder.disabled = locked;
   elements.clearFolder.disabled = locked;
   elements.autoSave.disabled = locked || !settings.transcriptDirectory;
@@ -1536,7 +1618,9 @@ function renderTranscript() {
     const speakerLabel = transcript.getSpeakerLabel(segment);
     node.classList.toggle("partial", segment.partial);
     renderSegmentSpeaker(node, segment, speakerLabel);
-    node.querySelector(".segment-source").textContent = getTrackLabel(segment.track);
+    const source = node.querySelector(".segment-source");
+    source.textContent = getTrackLabel(segment.track);
+    source.hidden = source.textContent === speakerLabel;
     node.querySelector(".segment-time").textContent = formatTimestamp(segment.start_ms);
     const originalText = node.querySelector(".segment-text");
     originalText.textContent = segment.text;
@@ -1605,9 +1689,9 @@ function createSegmentNode(id) {
   translationText.className = "segment-translation-text";
   translationText.lang = "pt-BR";
   translation.append(translationLabel, translationText);
-  meta.append(label, source, time, marker);
-  body.append(originalLabel, text, translation);
-  article.append(meta, body);
+  meta.append(label, source, marker);
+  body.append(meta, originalLabel, text, translation);
+  article.append(time, body);
   return article;
 }
 
@@ -1970,6 +2054,11 @@ function renderDebrief() {
     : presentation.label;
   elements.debriefTabIndicator.textContent = availabilityLabel;
   elements.debriefTabIndicator.title = availabilityLabel;
+  const debriefButton = elements.workspaceTabs[1];
+  debriefButton.setAttribute("aria-label", hasAvailability ? `Debrief, ${availabilityLabel}` : "Debrief");
+  elements.debriefSections.hidden = !hasGeneratedDocument;
+  elements.debriefCopy.closest(".debrief-actions").hidden = !hasGeneratedDocument && !debriefContextAvailable;
+  elements.debriefSections.parentElement.querySelector(".debrief-footer").hidden = !hasGeneratedDocument;
 
   const sections = DEBRIEF_SECTION_IDS.map((sectionId) => (
     createDebriefSectionNode(sectionId, document.sections[sectionId], document.state === "generating")
@@ -2181,6 +2270,7 @@ function focusDebriefSource(segmentId) {
   const node = segmentNodes.get(String(segmentId));
   if (!node) return;
   transcriptViewCleared = false;
+  if (window.matchMedia("(max-width: 799px)").matches && activeWorkspaceTab) setWorkspaceTab(null);
   renderTranscript();
   requestAnimationFrame(() => {
     const sourceNode = segmentNodes.get(String(segmentId));
@@ -2299,13 +2389,27 @@ function resolveLocalDeleteRequest(confirmed, { close = true } = {}) {
   });
 }
 
-function openSettings() {
+function openSettings(section) {
   if (elements.settingsDialog.open) return;
   elements.settingsDialog.showModal();
+  const needsEngineSetup = !section && !isEngineSetupReady();
+  focusSettingsSection(section ?? (needsEngineSetup ? "engine-settings-heading" : "meeting-setup-heading"));
+  if (needsEngineSetup) focusEngineSetupRemediation();
   void refreshProviderStatus();
-  queueMicrotask(() => {
-    focusEngineSetupRemediation();
-  });
+}
+
+function focusSettingsSection(headingId) {
+  const heading = byId(headingId);
+  const selected = heading.closest(".settings-section");
+  for (const section of elements.settingsDialog.querySelectorAll(".settings-section")) {
+    section.classList.toggle("current-section", section === selected);
+  }
+  for (const button of elements.settingsDialog.querySelectorAll(".settings-jump")) {
+    if (button.dataset.target === headingId) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  elements.settingsDialog.querySelector(".settings-scroll").scrollTop = 0;
+  heading.focus({ preventScroll: true });
 }
 
 function closeSettings() {
@@ -2369,6 +2473,7 @@ function formatShortcutAccelerator(value) {
 function renderOverlaySettings() {
   const available = hasOverlayBridge();
   elements.overlaySettingsSection.hidden = !available;
+  elements.overlaySettingsJump.hidden = !available;
   elements.overlayToggle.hidden = !available || (typeof bridge?.showOverlay !== "function" && typeof bridge?.hideOverlay !== "function");
   if (!available) return;
   const mode = overlayStatus?.mode ?? "accessible";
@@ -2380,7 +2485,10 @@ function renderOverlaySettings() {
   elements.overlayDisclosure.textContent = overlayStatus?.disclosure?.body
     ?? "Private mode is unavailable until the app can provide its current screen-capture disclosure.";
   elements.overlayOpacityRow.hidden = mode !== "private";
-  elements.overlayToggle.textContent = overlayStatus?.visible ? "Hide overlay" : "Show overlay";
+  const overlayLabel = overlayStatus?.visible ? "Hide companion" : "Show companion";
+  elements.overlayToggle.title = overlayLabel;
+  elements.overlayToggle.setAttribute("aria-label", overlayLabel);
+  elements.overlayToggle.setAttribute("aria-pressed", String(Boolean(overlayStatus?.visible)));
   const statusMessage = overlayStatusPromise
     ? "Checking overlay and shortcut status…"
     : overlayStatus
@@ -2507,34 +2615,21 @@ function toggleOverlayVisibility() {
   return runOverlayAction("showOverlay");
 }
 
-function toggleSetupRail() {
-  setupRailCollapsed = !setupRailCollapsed;
-  document.body.classList.toggle("setup-rail-collapsed", setupRailCollapsed);
-  elements.setupRailToggle.setAttribute("aria-expanded", String(!setupRailCollapsed));
-  elements.setupRailToggle.textContent = setupRailCollapsed ? "Show setup" : "Hide setup";
-}
-
-function setWorkspaceTab(tab, { focus = false } = {}) {
-  activeWorkspaceTab = tab === "debrief" ? "debrief" : "copilot";
-  const isCopilot = activeWorkspaceTab === "copilot";
-  const [copilotTab, debriefTab] = elements.workspaceTabs;
-  copilotTab.setAttribute("aria-selected", String(isCopilot));
-  copilotTab.tabIndex = isCopilot ? 0 : -1;
-  debriefTab.setAttribute("aria-selected", String(!isCopilot));
-  debriefTab.tabIndex = isCopilot ? -1 : 0;
-  elements.workspaceCopilotPanel.hidden = !isCopilot;
-  elements.workspaceDebriefPanel.hidden = isCopilot;
+function setWorkspaceTab(view) {
+  activeWorkspaceTab = view;
+  elements.insightPane.hidden = view === null;
+  elements.workspaceCopilotPanel.hidden = view !== "copilot";
+  elements.workspaceDebriefPanel.hidden = view !== "debrief";
+  for (const button of elements.workspaceTabs) {
+    button.setAttribute("aria-expanded", String(button.id === `workspace-tab-${view}`));
+  }
   renderDebrief();
-  if (focus) (isCopilot ? copilotTab : debriefTab).focus();
 }
 
-function handleWorkspaceTabKeydown(event) {
-  const current = elements.workspaceTabs.indexOf(event.currentTarget);
-  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-  event.preventDefault();
-  const target = event.key === "Home" ? 0 : event.key === "End" ? elements.workspaceTabs.length - 1
-    : (current + (event.key === "ArrowRight" ? 1 : -1) + elements.workspaceTabs.length) % elements.workspaceTabs.length;
-  setWorkspaceTab(target === 1 ? "debrief" : "copilot", { focus: true });
+function closeInsightPane() {
+  const opener = elements.workspaceTabs.find((button) => button.getAttribute("aria-expanded") === "true");
+  setWorkspaceTab(null);
+  opener?.focus();
 }
 
 function prefillCopilotQuestion(value) {
@@ -2989,7 +3084,8 @@ function renderProviderSettings() {
     || providerStatus?.loginPending === true;
 
   if (providerStatus?.disclosure) {
-    elements.providerDisclosureTitle.textContent = providerStatus.disclosure.title;
+    elements.providerDisclosureTitle.textContent = "What ChatGPT receives";
+    elements.providerPolicyVersion.textContent = `Sharing policy ${providerStatus.disclosure.version}`;
     elements.providerDisclosureSummary.textContent = providerStatus.disclosure.summary;
     elements.providerDisclosureLinks.replaceChildren(...providerStatus.disclosure.links.map((link) => {
       const button = document.createElement("button");
@@ -3328,22 +3424,26 @@ function renderAssist() {
   const dismissed = Boolean(sessionId && assistDismissedSessionId === sessionId);
   const inFlight = Boolean(assistRequestPromise || assistOutput?.phase === "streaming" || assistStatus?.provider.inFlight);
   const provider = assistStatus?.provider ?? null;
-  const disclosure = provider?.disclosure ?? null;
 
   elements.assistPanel.hidden = dismissed;
   if (dismissed) return;
 
   elements.assistEmpty.hidden = hasContext;
-  elements.assistEmptyMessage.textContent = sessionId
-    ? "Waiting for finalized transcript text before meeting assistance can be used."
-    : "Start transcription to use meeting assistance.";
+  const canConfigure = settingsReady && !state.active && settings.providerMode === "off";
+  elements.configureAssist.hidden = !canConfigure;
+  elements.assistEmptyMessage.textContent = canConfigure
+    ? "Connect ChatGPT before you start a meeting to use Copilot."
+    : sessionId
+      ? "You can ask a question when the first transcript segment is final."
+      : "Start transcription to give Copilot some context.";
   elements.assistCollapsed.hidden = !hasContext || assistExpanded;
   elements.assistExpanded.hidden = !assistExpanded;
   elements.assistExpand.setAttribute("aria-expanded", String(assistExpanded));
 
+  const packCount = assistStatus?.sessionContext?.contextPacks?.length ?? 0;
   elements.assistContextSummary.textContent = contextSummary
-    ? formatAssistContextSummary(contextSummary)
-    : "No finalized context is available yet.";
+    ? `${contextSummary.segmentCount} finalized ${contextSummary.segmentCount === 1 ? "segment" : "segments"}${packCount ? ` · ${packCount} private ${packCount === 1 ? "pack" : "packs"}` : ""}`
+    : "Waiting for finalized speech.";
   elements.assistReviewContext.disabled = !hasContext || inFlight;
   elements.assistQuestion.disabled = !hasContext || inFlight || Boolean(assistOutput);
   elements.assistConsent.disabled = !hasContext
@@ -3363,12 +3463,13 @@ function renderAssist() {
 
   renderAssistStateBadge(provider, hasContext, inFlight);
   renderAssistProviderAvailability(provider);
-  renderAssistDisclosure(disclosure);
   renderAssistMessage();
   renderAssistResult();
 }
 
 function renderAssistRequestPreview(preview, sessionContext, contextSummary) {
+  elements.assistSendBlocked.hidden = !preview?.blocked;
+  elements.assistSendBlocked.textContent = preview?.blocked ? preview.reason : "";
   if (preview?.blocked) {
     elements.assistRequestPreview.textContent = `Cannot send: ${preview.reason}`;
     elements.assistRequestPreview.dataset.tone = "error";
@@ -3413,21 +3514,6 @@ function describeAssistProviderAvailability(provider) {
   if (provider.authState !== "signed_in") return "ChatGPT is not connected. Open Settings to sign in.";
   if (!provider.configured || !provider.model) return "No compatible ChatGPT model is currently available for meeting assistance.";
   return null;
-}
-
-function renderAssistDisclosure(disclosure) {
-  elements.assistDisclosure.textContent = disclosure?.summary ?? "Provider disclosure is unavailable.";
-  elements.assistPolicyVersion.textContent = disclosure?.version
-    ? `Assistant policy ${disclosure.version} applies to this meeting.`
-    : "";
-  elements.assistProviderLinks.replaceChildren(...(disclosure?.links ?? []).map((link) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "provider-link-button";
-    button.textContent = link.label;
-    button.addEventListener("click", () => void openProviderLink(link.id));
-    return button;
-  }));
 }
 
 function handleAssistQuestionInput() {
@@ -3531,6 +3617,7 @@ async function revealAssist({ focusQuestion = false } = {}) {
     assistDismissedSessionId = null;
   }
   await refreshAssistStatus();
+  if (activeWorkspaceTab !== "copilot") return;
   if (assistStatus?.contextSummary?.segmentCount > 0) assistExpanded = true;
   renderAssist();
   if (focusQuestion && assistExpanded && !elements.assistQuestion.disabled) {
@@ -3550,6 +3637,7 @@ function dismissAssistForMeeting() {
   if (sessionId) assistDismissedSessionId = sessionId;
   else assistExpanded = false;
   renderAssist();
+  closeInsightPane();
 }
 
 async function openAssistContextReview() {
@@ -3915,6 +4003,7 @@ function renderAssistResult() {
     return;
   }
 
+  elements.assistSentQuestion.textContent = elements.assistQuestion.value;
   const summary = assistOutput.contextSnapshot
     ? summarizeAssistContextSnapshot(assistOutput.contextSnapshot)
     : null;
@@ -4238,6 +4327,8 @@ function applySettings(value) {
   elements.language.value = getEffectiveLanguage(modelById.get(settings.model), settings.language);
   elements.diarization.checked = settings.diarization;
   elements.translation.checked = settings.translation === "en_to_pt_br";
+  elements.quickTranslationLabel.textContent = elements.translation.checked ? "English → PT-BR" : "Translate";
+  elements.quickTranslation.dataset.enabled = String(elements.translation.checked);
   elements.autoSave.checked = settings.autoSave;
   elements.closeBehaviorQuit.checked = settings.closeBehavior === "quit";
   elements.closeBehaviorTray.checked = settings.closeBehavior === "tray";
@@ -4255,8 +4346,8 @@ function applySettings(value) {
   );
   elements.clearFolder.hidden = !settings.transcriptDirectory;
   elements.privacyNote.textContent = settings.autoSave
-    ? "Audio is never saved. Final text is saved automatically when this meeting ends."
-    : "Audio is never saved. Final text stays here until you save it or start another meeting.";
+    ? "Audio is never saved. Transcript autosave is on."
+    : "Audio is never saved.";
   elements.translationDisclosure.textContent = translationAvailable
     ? `The verified local translation model is checked when you start. First use may download about ${formatDownloadBytes(modelCatalog.translation.downloadBytes)}. It then runs locally.`
     : "";
@@ -4374,8 +4465,8 @@ function handleSourceSelection() {
 
 function selectedSources() {
   return {
-    system: elements.sourceSystem.checked && !elements.sourceSystem.disabled,
-    microphone: elements.sourceMicrophone.checked && !elements.sourceMicrophone.disabled
+    system: elements.sourceSystem.checked && elements.sourceSystem.dataset.unsupported !== "true",
+    microphone: elements.sourceMicrophone.checked
   };
 }
 
@@ -4402,12 +4493,10 @@ function updateTimer() {
   const hours = Math.floor(totalSeconds / 3_600);
   const minutes = Math.floor((totalSeconds % 3_600) / 60);
   const seconds = totalSeconds % 60;
-  elements.elapsed.textContent = [hours, minutes, seconds]
+  elements.ribbonElapsed.textContent = [hours, minutes, seconds]
     .map((value) => String(value).padStart(2, "0"))
     .join(":");
-  elements.elapsed.dateTime = `PT${hours}H${minutes}M${seconds}S`;
-  elements.ribbonElapsed.textContent = elements.elapsed.textContent;
-  elements.ribbonElapsed.dateTime = elements.elapsed.dateTime;
+  elements.ribbonElapsed.dateTime = `PT${hours}H${minutes}M${seconds}S`;
 }
 
 function showAlert(message, tone) {

@@ -9,7 +9,7 @@ import {
   supportsSystemAudio
 } from "../main/platform.js";
 
-test("macOS system-audio support matches Electron's native-picker minimum", () => {
+test("macOS system-audio support preserves the app's supported OS floor", () => {
   assert.equal(supportsSystemAudio("darwin", "12.6.9"), false);
   assert.equal(supportsSystemAudio("darwin", "13.0.0"), false);
   assert.equal(supportsSystemAudio("darwin", "14.7.6"), false);

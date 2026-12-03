@@ -1,6 +1,12 @@
 """PyInstaller entry point for the standalone JSONL sidecar."""
 
-from meeting_transcriber.cli import main
+if __name__ == "__main__":
+    import multiprocessing
 
+    # PyInstaller must divert spawned workers and the POSIX resource tracker
+    # before the normal CLI parses their interpreter-specific arguments.
+    multiprocessing.freeze_support()
 
-raise SystemExit(main())
+    from meeting_transcriber.cli import main
+
+    raise SystemExit(main())

@@ -1,6 +1,6 @@
 # Meeting transcriber sidecar
 
-This package is the headless transcription half of the meeting prototype. It accepts two already-captured audio tracks over stdin, segments speech independently, runs local `faster-whisper` inference, optionally assigns anonymous speaker clusters to meeting-audio utterances with `sherpa-onnx`, and writes transcript events to stdout. It does **not** capture Windows or macOS audio itself; the desktop process owns capture and resampling.
+This package is the headless transcription half of the meeting prototype. It accepts two already-captured audio tracks over stdin, segments speech independently, runs local Faster-Whisper or native Parakeet inference, optionally assigns anonymous speaker clusters to meeting-audio utterances with `sherpa-onnx`, and writes transcript events to stdout. It does **not** capture Windows or macOS audio itself; the desktop process owns capture and resampling.
 
 The track labels are intentionally modest:
 
@@ -61,7 +61,7 @@ backend/.venv/bin/python -m meeting_transcriber
 
 On Windows, use `backend\.venv\Scripts\python.exe -m meeting_transcriber`. The app's **Settings > Local engine** doctor performs the same kind of import-only prerequisite check with a bounded timeout and sanitized environment. It does not construct an engine, load a model, or access the network.
 
-`faster-whisper` and its model are loaded only after a `start` command. `model` must be one of the 14 public IDs in the bundled schema-v1 manifest; arbitrary repository names and local paths are rejected. The engine resolves that ID to a full 40-character upstream revision, verifies every manifested file and SHA-256 digest on every cache hit, and downloads a miss into a locked sibling staging directory before atomic promotion. A corrupt cache fails closed and is never silently replaced or redirected to a mutable fallback. `download_root` selects the main-process-owned model root; the platform cache is used when it is `null`. Audio and transcripts are never sent to an ASR API by this package.
+`faster-whisper` and its model are loaded only after a `start` command. The bundled schema-v1 manifest contains 14 Whisper choices and the Apple Silicon-only `parakeet-ultra` choice; arbitrary repository names and local paths are rejected. The engine resolves that ID to a full 40-character upstream revision, verifies every manifested file and SHA-256 digest on every cache hit, and downloads a miss into a locked sibling staging directory before atomic promotion. A corrupt cache fails closed and is never silently replaced or redirected to a mutable fallback. `download_root` selects the main-process-owned model root; the platform cache is used when it is `null`. Audio and transcripts are never sent to an ASR API by this package.
 
 Online diarization uses the manifest-pinned `wespeaker_en_voxceleb_CAM++.onnx` sherpa-onnx release. Its first use downloads about 29 MB to the requested local model path or platform cache. The shared provisioner checks disk space, uses an operating-system lock and sibling staging file, and verifies the exact byte length and SHA-256 digest before atomic promotion and every later load. If download or initialization fails, the service emits one recoverable `diarization_unavailable` warning for that session and transcription continues without speaker IDs. See [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
@@ -72,6 +72,20 @@ python -m meeting_transcriber --engine fake
 ```
 
 The fake engine must be selected explicitly and produces conspicuous test text. It is not a transcription engine.
+
+## Parakeet Ultra on macOS
+
+The default `--engine local` selects the runtime from the model ID. The explicit `--engine faster-whisper` option remains available for Whisper-only callers, and `--engine fake` remains the deterministic test mode.
+
+`parakeet-ultra` selects a persistent native Swift helper linked to FluidAudio 0.18.3 on macOS Apple Silicon. The JSONL session, partial/final revisions, source tracks, anonymous speaker clustering, and asynchronous English-to-pt-BR translation remain owned by the Python sidecar. Selecting a Whisper model switches back to Faster-Whisper and closes the native helper.
+
+Build the helper from the repository root with `pnpm run build:parakeet` after installing a Swift 6.2+ toolchain. Packaged Apple Silicon builds include it beside the Python executable; end users do not need Swift.
+
+On a cache miss, the adapter checks `~/Library/Application Support/NotchBuddy/Models/parakeet-ultra` for an existing Coucou download. Only an exact match to all 20 pinned files is copied into the app-owned cache. The source is never modified. Otherwise, it downloads only those files from the pinned Hugging Face revision. Both paths use the shared lock, staging, integrity, and atomic-promotion logic. The native loader requires the cache layout `<asr-root>/parakeet-ultra-<revision>/parakeet-ultra/`.
+
+The helper disables FluidAudio network fetching and transcript-level diagnostics, keeps audio in memory, and uses CPU/Neural Engine compute. Each bounded PCM job gets a fresh decoder state, so provisional revisions and microphone/system tracks do not share decoding history. Python enforces a 180-second load timeout, a 30-second inference timeout, bounded output, and process cleanup on failure or shutdown.
+
+Parakeet Ultra transcribes multilingual speech automatically. Auto-mode language metadata and confidence come from Apple's local text language recognizer after transcription; they are not acoustic language probabilities. Explicit English/Portuguese settings still control translation eligibility, but do not force Parakeet to output that language. Ambiguous auto-mode text may remain untranslated. This is chunked near-real-time inference through the existing segmenter, rather than a new streaming ASR model.
 
 ## JSON Lines protocol
 
@@ -195,7 +209,7 @@ The orchestration depends on a small replaceable engine interface (`configure`, 
 
 ## Local English-to-pt-BR translation preview
 
-Translation is opt-in, defaults to `off`, and is currently gated to Windows x64. When `en_to_pt_br` is enabled, the sidecar provisions the exact 863,398,393-byte allowlisted OPUS-MT archive over HTTPS, verifies its SHA-256 digest and all 13 expected archive members, extracts only the conversion inputs, and converts them locally with pinned CTranslate2 4.8.1 INT8. It then verifies the exact converted output manifest before atomic promotion. The first conversion requires roughly 2.1 GB of free staging space; the verified runtime model is about 234 MiB.
+Translation is opt-in, defaults to `off`, and is available on Windows x64 and macOS Apple Silicon. When `en_to_pt_br` is enabled, the sidecar provisions the exact 863,398,393-byte allowlisted OPUS-MT archive over HTTPS, verifies its SHA-256 digest and all 13 expected archive members, extracts only the conversion inputs, and converts them locally with pinned CTranslate2 4.8.1 INT8. It then verifies the exact converted output manifest before atomic promotion. The first conversion requires roughly 2.1 GB of free staging space; the verified runtime model is about 234 MiB.
 
 Finalized eligible English is tokenized with SentencePiece 0.2.2 using the separate `>>pob<<` target token. Input is limited to 4,000 characters and 512 total source pieces, output to 512 pieces, and inference to a batch of one. Original text remains canonical and is emitted before translation begins. A dedicated single-consumer queue keeps the mutable CTranslate2 runtime off the ASR worker and bounds pending phrases; its asynchronous updates retain original final order. An empty finalized ASR segment is treated as silence/non-speech and skipped without disabling translation for later speech. Preparation or genuine per-segment translation errors emit at most one sanitized `translation_unavailable` warning per session; queue saturation emits one `translation_backpressure` warning and skips only overflowed translations. Neither failure sets `final_inference_failed` or removes the original final. `flush` and `stop` drain accepted translations before completion so the parent can reconcile bilingual autosave deterministically. macOS translation remains disabled until deterministic converted outputs and runtime behavior are verified there. Source identity and licenses are recorded in [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
@@ -246,7 +260,8 @@ The command explicitly reports `accelerated_virtual_audio_not_a_real_meeting`. I
 Use an authorized local media file of at least one hour and install `ffmpeg` on `PATH`. From the repository root:
 
 ```powershell
-$modelRoot = Join-Path $env:APPDATA 'meeting-transcriber-desktop\models'
+$modelRoot = Join-Path $env:APPDATA 'psiu\models'
+if (!(Test-Path $modelRoot)) { $modelRoot = Join-Path $env:APPDATA 'meeting-transcriber-desktop\models' }
 .\backend\.venv\Scripts\python.exe .\backend\tools\real_media_soak.py `
   'C:\path\to\meeting.webm' `
   --model-root $modelRoot `

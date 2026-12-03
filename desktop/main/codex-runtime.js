@@ -44,7 +44,7 @@ export function resolveCodexExecutable({
     if (!exists(executablePath)) {
       throw new CodexRuntimeError(
         "codex_runtime_missing",
-        "The packaged Codex runtime is missing. Reinstall Meeting Transcriber."
+        "The packaged Codex runtime is missing. Reinstall psiu."
       );
     }
     return Object.freeze({ executablePath, version: CODEX_RUNTIME_VERSION, ...target });
@@ -79,7 +79,7 @@ export function resolveCodexExecutable({
     || platformMetadata.version !== `${CODEX_RUNTIME_VERSION}-${platform}-${arch}`) {
     throw new CodexRuntimeError(
       "codex_runtime_version_mismatch",
-      "The installed Codex runtime does not match this Meeting Transcriber build."
+      "The installed Codex runtime does not match this psiu build."
     );
   }
 

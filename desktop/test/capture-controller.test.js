@@ -26,8 +26,152 @@ test("separately attached sources share one monotonic session epoch", () => {
   assert.equal(sourceStartOffset(1_000, 999), 0);
 });
 
+test("combined capture requests and verifies system-wide microphone echo cancellation", async () => {
+  const system = createObservedStreamProbe();
+  const microphone = createObservedStreamProbe();
+  microphone.track.getSettings = () => ({ echoCancellation: "all" });
+  const requests = [];
+  const states = [];
+  await withMediaDevices({
+    getDisplayMedia: async () => system.stream,
+    getUserMedia: async (constraints) => { requests.push(constraints); return microphone.stream; }
+  }, async () => {
+    const controller = new CaptureController({ bridge: {}, onSourceState: (...state) => states.push(state) });
+    await controller.start({ system: true, microphone: true });
+    assert.deepEqual(requests[0].audio.echoCancellation, { exact: "all" });
+    assert.equal(requests[0].audio.noiseSuppression, true);
+    assert.equal(requests[0].audio.autoGainControl, true);
+    assert.deepEqual(states.at(-1), ["microphone", "capturing", "Capturing · system-wide echo cancellation"]);
+    await controller.stop();
+  });
+});
+
+test("an unsupported all-mode constraint falls back once with persistent headphones guidance", async () => {
+  const system = createObservedStreamProbe();
+  const microphone = createObservedStreamProbe();
+  const requests = [];
+  const states = [];
+  await withMediaDevices({
+    getDisplayMedia: async () => system.stream,
+    getUserMedia: async (constraints) => {
+      requests.push(constraints);
+      if (requests.length === 1) throw unsupportedEchoCancellation();
+      return microphone.stream;
+    }
+  }, async () => {
+    const controller = new CaptureController({ bridge: {}, onSourceState: (...state) => states.push(state) });
+    await controller.start({ system: true, microphone: true });
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[0].audio.echoCancellation, { exact: "all" });
+    assert.equal(requests[1].audio.echoCancellation, true);
+    assert.deepEqual(states.at(-1), ["microphone", "capturing", "Capturing · use headphones to avoid speaker echo"]);
+    await controller.stop();
+  });
+});
+
+test("permission, device, and unrelated constraint failures are never retried as echo fallback", async () => {
+  for (const error of [
+    new DOMException("denied", "NotAllowedError"),
+    new DOMException("device unavailable", "NotReadableError"),
+    Object.assign(new Error("unsupported sample rate"), { name: "OverconstrainedError", constraint: "sampleRate" })
+  ]) {
+    const system = createObservedStreamProbe();
+    let requests = 0;
+    await withMediaDevices({
+      getDisplayMedia: async () => system.stream,
+      getUserMedia: async () => { requests += 1; throw error; }
+    }, async () => {
+      const controller = new CaptureController({ bridge: {} });
+      await assert.rejects(controller.start({ system: true, microphone: true }), MeetingCaptureError);
+      assert.equal(requests, 1);
+      assert.equal(system.track.readyState, "ended");
+      assert.equal(controller.active, false);
+    });
+  }
+});
+
+test("a successful request that did not apply all-mode stops both streams instead of silently downgrading", async () => {
+  const system = createObservedStreamProbe();
+  const microphone = createObservedStreamProbe();
+  microphone.track.getSettings = () => ({ echoCancellation: true });
+  let requests = 0;
+  await withMediaDevices({
+    getDisplayMedia: async () => system.stream,
+    getUserMedia: async () => { requests += 1; return microphone.stream; }
+  }, async () => {
+    const controller = new CaptureController({ bridge: {} });
+    await assert.rejects(controller.start({ system: true, microphone: true }), (error) => {
+      assert.equal(error.code, "echo_cancellation_unavailable");
+      return true;
+    });
+    assert.equal(requests, 1);
+    assert.equal(system.track.readyState, "ended");
+    assert.equal(microphone.track.readyState, "ended");
+    assert.equal(controller.active, false);
+  });
+});
+
+test("microphone-only capture keeps ordinary echo cancellation without requesting system output", async () => {
+  const microphone = createObservedStreamProbe();
+  const requests = [];
+  const states = [];
+  await withMediaDevices({
+    getDisplayMedia: async () => assert.fail("microphone-only must not request screen or system audio"),
+    getUserMedia: async (constraints) => { requests.push(constraints); return microphone.stream; }
+  }, async () => {
+    const controller = new CaptureController({ bridge: {}, onSourceState: (...state) => states.push(state) });
+    await controller.start({ system: false, microphone: true });
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].audio.echoCancellation, true);
+    assert.deepEqual(states.at(-1), ["microphone", "capturing", "Capturing"]);
+    await controller.stop();
+  });
+});
+
+test("canceling a pending all-mode request does not start the fallback microphone request", async () => {
+  const system = createObservedStreamProbe();
+  let rejectMicrophone;
+  let requests = 0;
+  await withMediaDevices({
+    getDisplayMedia: async () => system.stream,
+    getUserMedia: () => {
+      requests += 1;
+      return new Promise((resolve, reject) => { rejectMicrophone = reject; });
+    }
+  }, async () => {
+    const controller = new CaptureController({ bridge: {} });
+    const starting = controller.start({ system: true, microphone: true });
+    await waitFor(() => requests === 1);
+    const stopping = controller.stop();
+    rejectMicrophone(unsupportedEchoCancellation());
+    await assert.rejects(starting, CaptureStartCancelled);
+    await stopping;
+    assert.equal(requests, 1);
+    assert.equal(system.track.readyState, "ended");
+    assert.equal(controller.active, false);
+  });
+});
+
+function unsupportedEchoCancellation() {
+  return Object.assign(new Error("unsupported echo mode"), {
+    name: "OverconstrainedError",
+    constraint: "echoCancellation"
+  });
+}
+
+async function withMediaDevices(mediaDevices, run, platform = "Windows") {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { mediaDevices, userAgentData: { platform } } });
+  try {
+    return await withFakeAudioCapture(run);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "navigator", original);
+    else delete globalThis.navigator;
+  }
+}
+
 for (const [track, expectedText] of [
-  ["system", /screen and audio capture/i],
+  ["system", /system audio recording/i],
   ["microphone", /microphone access/i]
 ]) {
   test(`${track} permission denial is preserved as a source-specific actionable error`, async () => {
@@ -57,6 +201,23 @@ for (const [track, expectedText] of [
     assert.match(sourceStates.at(-1)[2], expectedText);
   });
 }
+
+test("an unreadable Mac output gives audio permission guidance without opening the microphone", async () => {
+  await withMediaDevices({
+    getDisplayMedia: async () => { throw new DOMException("Could not start video source", "NotReadableError"); },
+    getUserMedia: () => assert.fail("do not open the microphone when meeting audio fails")
+  }, async () => {
+    const controller = new CaptureController({ bridge: {} });
+    await assert.rejects(controller.start({ system: true, microphone: true }), (error) => {
+      assert.equal(error.code, "input_unavailable");
+      assert.equal(error.track, "system");
+      assert.match(error.message, /Screen & System Audio Recording/);
+      assert.match(error.message, /quit and reopen psiu/);
+      return true;
+    });
+    assert.equal(controller.active, false);
+  }, "macOS");
+});
 
 test("stop cancels delayed system acquisition before requesting or attaching another source", async () => {
   const systemStream = createStoppedStreamProbe();
@@ -169,6 +330,26 @@ test("packet watchdog starts only after attach and bounds a source with no first
     assert.equal(interruptions.length, 1);
     assert.equal(interruptions[0].error.code, "input_interrupted");
     await controller.stop();
+  });
+});
+
+test("an already-ended system audio track fails before creating an audio context", async () => {
+  await withFakeAudioCapture(async ({ contexts }) => {
+    const probe = createObservedStreamProbe();
+    probe.track.end();
+    const controller = new CaptureController({
+      bridge: { sendAudio: async () => ({ ok: true }) },
+      requesters: { system: async () => probe.stream },
+      now: () => 0
+    });
+    await assert.rejects(controller.start({ system: true, microphone: false }), (error) => {
+      assert.equal(error.code, "source_unavailable");
+      assert.equal(error.track, "system");
+      assert.match(error.message, /Meeting audio is unavailable/);
+      return true;
+    });
+    assert.equal(contexts.length, 0);
+    assert.equal(controller.active, false);
   });
 });
 

@@ -109,7 +109,7 @@ test("overlay renderer stays overt and offers only workspace, Copilot focus, and
   assert.match(renderer, /if \(signature === renderedSuggestionSignature\) return;/);
   assert.match(renderer, /function setTextIfChanged\(element, value\)/);
   assert.match(styles, /-webkit-app-region: drag/);
-  assert.match(html, /class="brand-mark" src="\.\.\/build\/icon\.png"/);
+  assert.match(html, /class="brand-mark" src="\.\/assets\/mark\.svg"/);
   assert.doesNotMatch(styles, /\.provider-disclosure\s*\{[^}]*display:\s*none/s);
   assert.match(styles, /\.privacy-footer,\s*\.provider-disclosure\s*\{[^}]*font-size:\s*12px/s);
   assert.match(styles, /\.eyebrow,\s*\.provider-state\s*\{[^}]*font-size:\s*12px/s);

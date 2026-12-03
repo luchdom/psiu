@@ -1,0 +1,352 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-03T18:23:08Z",
+  "title": "psiu design system",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Sea glass",
+        "canonical": "#a1eadb",
+        "tonalRamp": [
+          "oklch(15% 0.0315 180.2)",
+          "oklch(27% 0.0567 180.2)",
+          "oklch(39% 0.0755 180.2)",
+          "oklch(51% 0.0755 180.2)",
+          "oklch(63% 0.0755 180.2)",
+          "oklch(75% 0.0629 180.2)",
+          "oklch(87% 0.0327 180.2)",
+          "oklch(95% 0.0126 180.2)"
+        ]
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "Light sea glass",
+        "canonical": "#c0f4e8",
+        "tonalRamp": [
+          "oklch(15% 0.0231 179.3)",
+          "oklch(27% 0.0416 179.3)",
+          "oklch(39% 0.0554 179.3)",
+          "oklch(51% 0.0554 179.3)",
+          "oklch(63% 0.0554 179.3)",
+          "oklch(75% 0.0462 179.3)",
+          "oklch(87% 0.0240 179.3)",
+          "oklch(95% 0.0092 179.3)"
+        ]
+      },
+      "accent-text": {
+        "role": "primary",
+        "displayName": "Deep teal",
+        "canonical": "#0b2b25",
+        "tonalRamp": [
+          "oklch(15% 0.0163 178.6)",
+          "oklch(27% 0.0293 178.6)",
+          "oklch(39% 0.0390 178.6)",
+          "oklch(51% 0.0390 178.6)",
+          "oklch(63% 0.0390 178.6)",
+          "oklch(75% 0.0325 178.6)",
+          "oklch(87% 0.0169 178.6)",
+          "oklch(95% 0.0065 178.6)"
+        ]
+      },
+      "background": {
+        "role": "neutral",
+        "displayName": "Blue black",
+        "canonical": "#0b1018",
+        "tonalRamp": [
+          "oklch(15% 0.0077 259.7)",
+          "oklch(27% 0.0139 259.7)",
+          "oklch(39% 0.0186 259.7)",
+          "oklch(51% 0.0186 259.7)",
+          "oklch(63% 0.0186 259.7)",
+          "oklch(75% 0.0155 259.7)",
+          "oklch(87% 0.0081 259.7)",
+          "oklch(95% 0.0031 259.7)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Navy",
+        "canonical": "#14202b",
+        "tonalRamp": [
+          "oklch(15% 0.0113 246.9)",
+          "oklch(27% 0.0204 246.9)",
+          "oklch(39% 0.0272 246.9)",
+          "oklch(51% 0.0272 246.9)",
+          "oklch(63% 0.0272 246.9)",
+          "oklch(75% 0.0227 246.9)",
+          "oklch(87% 0.0118 246.9)",
+          "oklch(95% 0.0045 246.9)"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised navy",
+        "canonical": "#1c2b36",
+        "tonalRamp": [
+          "oklch(15% 0.0120 240.8)",
+          "oklch(27% 0.0215 240.8)",
+          "oklch(39% 0.0287 240.8)",
+          "oklch(51% 0.0287 240.8)",
+          "oklch(63% 0.0287 240.8)",
+          "oklch(75% 0.0239 240.8)",
+          "oklch(87% 0.0124 240.8)",
+          "oklch(95% 0.0048 240.8)"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Cool rim",
+        "canonical": "#32434d",
+        "tonalRamp": [
+          "oklch(15% 0.0116 234.3)",
+          "oklch(27% 0.0208 234.3)",
+          "oklch(39% 0.0277 234.3)",
+          "oklch(51% 0.0277 234.3)",
+          "oklch(63% 0.0277 234.3)",
+          "oklch(75% 0.0231 234.3)",
+          "oklch(87% 0.0120 234.3)",
+          "oklch(95% 0.0046 234.3)"
+        ]
+      },
+      "control-border": {
+        "role": "neutral",
+        "displayName": "Control border",
+        "canonical": "#526871",
+        "tonalRamp": [
+          "oklch(15% 0.0125 224.8)",
+          "oklch(27% 0.0224 224.8)",
+          "oklch(39% 0.0299 224.8)",
+          "oklch(51% 0.0299 224.8)",
+          "oklch(63% 0.0299 224.8)",
+          "oklch(75% 0.0249 224.8)",
+          "oklch(87% 0.0130 224.8)",
+          "oklch(95% 0.0050 224.8)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Main text",
+        "canonical": "#eef4f4",
+        "tonalRamp": [
+          "oklch(15% 0.0027 197.1)",
+          "oklch(27% 0.0048 197.1)",
+          "oklch(39% 0.0064 197.1)",
+          "oklch(51% 0.0064 197.1)",
+          "oklch(63% 0.0064 197.1)",
+          "oklch(75% 0.0053 197.1)",
+          "oklch(87% 0.0028 197.1)",
+          "oklch(95% 0.0011 197.1)"
+        ]
+      },
+      "secondary-text": {
+        "role": "neutral",
+        "displayName": "Secondary text",
+        "canonical": "#c0cdd0",
+        "tonalRamp": [
+          "oklch(15% 0.0062 213.1)",
+          "oklch(27% 0.0111 213.1)",
+          "oklch(39% 0.0148 213.1)",
+          "oklch(51% 0.0148 213.1)",
+          "oklch(63% 0.0148 213.1)",
+          "oklch(75% 0.0123 213.1)",
+          "oklch(87% 0.0064 213.1)",
+          "oklch(95% 0.0025 213.1)"
+        ]
+      },
+      "muted-text": {
+        "role": "neutral",
+        "displayName": "Muted text",
+        "canonical": "#9aafb8",
+        "tonalRamp": [
+          "oklch(15% 0.0111 225.5)",
+          "oklch(27% 0.0200 225.5)",
+          "oklch(39% 0.0267 225.5)",
+          "oklch(51% 0.0267 225.5)",
+          "oklch(63% 0.0267 225.5)",
+          "oklch(75% 0.0223 225.5)",
+          "oklch(87% 0.0116 225.5)",
+          "oklch(95% 0.0045 225.5)"
+        ]
+      },
+      "recording": {
+        "role": "secondary",
+        "displayName": "Recording coral",
+        "canonical": "#ffaaa7",
+        "tonalRamp": [
+          "oklch(15% 0.0420 21.7)",
+          "oklch(27% 0.0756 21.7)",
+          "oklch(39% 0.1009 21.7)",
+          "oklch(51% 0.1009 21.7)",
+          "oklch(63% 0.1009 21.7)",
+          "oklch(75% 0.0840 21.7)",
+          "oklch(87% 0.0437 21.7)",
+          "oklch(95% 0.0168 21.7)"
+        ]
+      },
+      "warning": {
+        "role": "secondary",
+        "displayName": "Amber warning",
+        "canonical": "#f1cb91",
+        "tonalRamp": [
+          "oklch(15% 0.0358 77.8)",
+          "oklch(27% 0.0644 77.8)",
+          "oklch(39% 0.0859 77.8)",
+          "oklch(51% 0.0859 77.8)",
+          "oklch(63% 0.0859 77.8)",
+          "oklch(75% 0.0716 77.8)",
+          "oklch(87% 0.0372 77.8)",
+          "oklch(95% 0.0143 77.8)"
+        ]
+      },
+      "success": {
+        "role": "secondary",
+        "displayName": "Ready green",
+        "canonical": "#a2e0c3",
+        "tonalRamp": [
+          "oklch(15% 0.0313 164.2)",
+          "oklch(27% 0.0563 164.2)",
+          "oklch(39% 0.0750 164.2)",
+          "oklch(51% 0.0750 164.2)",
+          "oklch(63% 0.0750 164.2)",
+          "oklch(75% 0.0625 164.2)",
+          "oklch(87% 0.0325 164.2)",
+          "oklch(95% 0.0125 164.2)"
+        ]
+      },
+      "focus": {
+        "role": "primary",
+        "displayName": "Focus mint",
+        "canonical": "#adf1e6",
+        "tonalRamp": [
+          "oklch(15% 0.0290 183.6)",
+          "oklch(27% 0.0522 183.6)",
+          "oklch(39% 0.0695 183.6)",
+          "oklch(51% 0.0695 183.6)",
+          "oklch(63% 0.0695 183.6)",
+          "oklch(75% 0.0580 183.6)",
+          "oklch(87% 0.0301 183.6)",
+          "oklch(95% 0.0116 183.6)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Transcript title",
+        "purpose": "Names the reading surface."
+      },
+      "interface": {
+        "displayName": "Interface",
+        "purpose": "Settings and controls."
+      },
+      "transcript": {
+        "displayName": "Transcript",
+        "purpose": "Original and translated speech."
+      },
+      "timestamp": {
+        "displayName": "Timestamp",
+        "purpose": "Elapsed time at the start of a segment."
+      }
+    },
+    "motion": [
+      {
+        "name": "Control transition",
+        "value": "150ms cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Hover and focus colors."
+      },
+      {
+        "name": "Reduced motion",
+        "value": "0ms",
+        "purpose": "Immediate feedback when reduced motion is requested."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "Assistance beside transcript",
+        "value": "800px"
+      },
+      {
+        "name": "Compact capture controls",
+        "value": "620px"
+      },
+      {
+        "name": "One-line capture bar at or below this viewport height",
+        "value": "480px"
+      }
+    ],
+    "shadows": []
+  },
+  "components": [
+    {
+      "name": "Start transcription",
+      "kind": "button",
+      "refersTo": "start",
+      "description": "Start transcription from the capture bar.",
+      "html": "<button type=\"button\" class=\"ds-start\"><svg width=\"8\" height=\"10\" viewBox=\"0 0 8 10\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M0 0L8 5 0 10z\"/></svg>Start transcription</button>",
+      "css": ".ds-start{display:inline-flex;gap:9px;align-items:center;min-height:42px;padding-inline:16px;background:var(--accent);color:var(--accent-text);border:1px solid transparent;border-radius:var(--control-radius);font:600 14px system-ui;cursor:pointer}.ds-start:hover{background:var(--accent-hover)}.ds-start:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+    },
+    {
+      "name": "Stop transcription",
+      "kind": "button",
+      "refersTo": "stop",
+      "description": "Stop transcription from the capture bar.",
+      "html": "<button type=\"button\" class=\"ds-stop\"><svg width=\"9\" height=\"9\" viewBox=\"0 0 9 9\" fill=\"currentColor\" aria-hidden=\"true\"><rect width=\"9\" height=\"9\" rx=\"2\"/></svg>Stop transcription</button>",
+      "css": ".ds-stop{display:inline-flex;gap:9px;align-items:center;min-height:42px;padding-inline:16px;background:var(--danger);color:var(--accent-text);border:1px solid transparent;border-radius:var(--control-radius);font:600 14px system-ui;cursor:pointer}.ds-stop:hover{background:color-mix(in srgb,var(--danger) 82%,var(--text))}.ds-stop:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+    },
+    {
+      "name": "Review context",
+      "kind": "button",
+      "refersTo": "secondary",
+      "description": "Opens the selected meeting context for review.",
+      "html": "<button class=\"ds-secondary\" type=\"button\">Review context</button>",
+      "css": ".ds-secondary{min-height:32px;padding:4px 8px;color:var(--text);background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--control-radius);font:600 12px system-ui;cursor:pointer}.ds-secondary:hover{background:var(--surface-hover);border-color:var(--text-soft)}.ds-secondary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+    },
+    {
+      "name": "Copilot view",
+      "kind": "nav",
+      "refersTo": "view",
+      "description": "The header control shows whether the pane is expanded.",
+      "html": "<button class=\"ds-view\" type=\"button\" aria-expanded=\"true\"><svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5.5 4.5h13a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H11l-5.5 3v-3a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z M8 11h.1m3.9 0h.1m3.9 0h.1\"/></svg>Copilot</button>",
+      "css": ".ds-view{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:4px 10px;border:1px solid transparent;border-radius:var(--control-radius);font:500 13px system-ui;cursor:pointer;color:var(--text-muted);background:transparent}.ds-view[aria-expanded=true]{color:var(--accent);background:rgb(140 220 204 / 9%);border-color:rgb(140 220 204 / 25%)}.ds-view:hover{background:var(--surface-hover)}.ds-view:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+    },
+    {
+      "name": "Question field",
+      "kind": "input",
+      "refersTo": "question",
+      "description": "The response takes the place above the question field. Cancel stays accessible while the answer streams.",
+      "html": "<label class=\"ds-question\">Your question<textarea rows=\"3\" placeholder=\"What did we agree to do next?\"></textarea></label>",
+      "css": ".ds-question{display:grid;gap:7px;color:var(--text);font:600 12px system-ui}.ds-question textarea{min-height:82px;padding:9px 10px;border-radius:var(--control-radius);border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font:400 14px/1.5 system-ui;resize:vertical;caret-color:var(--accent)}.ds-question textarea:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+    },
+    {
+      "name": "Ready badge",
+      "kind": "chip",
+      "refersTo": "status",
+      "description": "A ready provider has a short text label.",
+      "html": "<span class=\"ds-status\">Ready</span>",
+      "css": ".ds-status{display:inline-block;padding:3px 7px;border-radius:4px;font:600 12px system-ui;background:var(--surface-subtle);color:var(--success)}"
+    },
+    {
+      "name": "Glass capture surface",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "A thin rim separates the status bar from the workspace.",
+      "html": "<div class=\"ds-glass\"><strong>Ready to start</strong><span>Meeting audio + microphone</span></div>",
+      "css": ".ds-glass{display:grid;gap:2px;padding:12px 20px;border:1px solid var(--glass-rim);background:var(--glass);border-radius:var(--panel-radius);backdrop-filter:blur(20px);color:var(--text);font:400 14px/1.45 system-ui}.ds-glass span{font-size:12px;color:var(--text-soft)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Live transcript",
+    "overview": "psiu opens on the live transcript. People can follow speech, read a translation, or open Copilot while the conversation continues. The capture bar stays visible as text scrolls.",
+    "keyCharacteristics": [
+      "The capture bar stays visible as text scrolls.",
+      "Closing the pane restores the transcript.",
+      "Keep an accessible name and tooltip on icon-only controls.",
+      "While the answer streams, **Cancel** stays pinned beside the progress indicator.",
+      "Pair each Settings section label with a 16px line icon.",
+      "The macOS header reserves space for the native window buttons at every zoom level."
+    ],
+    "rules": [],
+    "dos": [],
+    "donts": []
+  }
+}

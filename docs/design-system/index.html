@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>psiu component catalogue</title>
+    <link rel="stylesheet" href="../../desktop/renderer/theme.css">
+    <link rel="stylesheet" href="../../desktop/renderer/styles.css">
+    <link rel="stylesheet" href="./catalogue.css">
+  </head>
+  <body>
+    <main class="catalogue">
+      <header class="app-brand"><img class="app-logo" src="../../desktop/renderer/assets/mark.svg" width="36" height="36" alt=""><h1>psiu component catalogue</h1></header>
+      <section>
+        <h2>Session controls</h2>
+        <div class="capture-ribbon">
+          <div class="capture-ribbon-status"><span id="dot" class="status-dot neutral"></span><strong id="state" role="status">Ready to start</strong></div>
+          <button id="capture" data-mode="start" class="primary-action capture-ribbon-action" type="button">Start transcription</button>
+        </div>
+        <p class="field-help">This example changes state locally. It uses no audio.</p>
+      </section>
+      <section>
+        <h2>Meeting tools</h2>
+        <div class="examples">
+          <button id="view" class="view-action" type="button" aria-expanded="false" aria-controls="context"><span data-icon="copilot"></span>Copilot</button>
+          <button id="setup" class="toolbar-action" type="button" aria-haspopup="dialog"><span data-icon="sliders"></span>Meeting setup</button>
+          <button class="icon-action" type="button" disabled aria-label="Copy transcript"><span data-icon="copy"></span></button>
+        </div>
+        <div id="context" class="assist-context-card" hidden><div><h3>Meeting context</h3><p>Waiting for finalized speech.</p></div></div>
+      </section>
+      <section>
+        <h2>Reading and feedback</h2>
+        <article class="transcript-segment"><div class="segment-meta"><time>00:12</time></div><div class="segment-body"><strong>Speaker 1</strong><p class="segment-text">Let’s look at the next item.</p></div></article>
+        <div class="app-alert" data-tone="warning">Select an audio source to start.</div>
+      </section>
+      <section>
+        <h2>Audio permissions</h2>
+        <div id="access-example" class="permission-row" data-ready="false">
+          <span class="permission-source-icon" data-icon="wave"></span>
+          <div class="permission-source"><strong>Meeting audio</strong><p>Simulated input for this example</p></div>
+          <div class="permission-controls">
+            <span class="permission-status" aria-live="polite"><span id="access-checkmark" data-icon="check" hidden></span><span id="access-status">Needs access check</span></span>
+            <button id="access-check" type="button" class="secondary-action">Check access</button>
+          </div>
+        </div>
+      </section>
+      <dialog id="example-dialog" aria-labelledby="example-title">
+        <div class="session-consent-dialog-content">
+          <header><h2 id="example-title">Audio sources</h2></header>
+          <label class="source-card"><span data-icon="mic"></span><strong>Your microphone</strong><input type="checkbox" checked></label>
+          <form method="dialog" class="settings-dialog-footer"><button class="primary-dialog-action">Done</button></form>
+        </div>
+      </dialog>
+    </main>
+    <script type="module" src="./catalogue.js"></script>
+  </body>
+</html>

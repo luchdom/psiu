@@ -15,7 +15,7 @@ test("packaged resource discovery derives one exact supported package root", () 
   const windows = packagedResourceRelativePaths({
     platform: "win32",
     arch: "x64",
-    productName: "Meeting Transcriber",
+    productName: "psiu",
     executableName: "meeting-transcriber-sidecar.exe"
   });
   assert.deepEqual(windows, {
@@ -29,24 +29,24 @@ test("packaged resource discovery derives one exact supported package root", () 
   const macArm = packagedResourceRelativePaths({
     platform: "darwin",
     arch: "arm64",
-    productName: "Meeting Transcriber",
+    productName: "psiu",
     executableName: "meeting-transcriber-sidecar"
   });
   assert.deepEqual(macArm, {
-    resourceRoot: "mac-arm64/Meeting Transcriber.app/Contents/Resources",
-    sidecar: "mac-arm64/Meeting Transcriber.app/Contents/Resources/sidecar/meeting-transcriber-sidecar",
-    sbom: "mac-arm64/Meeting Transcriber.app/Contents/Resources/SBOM.cdx.json",
-    codex: "mac-arm64/Meeting Transcriber.app/Contents/Resources/codex/codex",
-    codexManifest: "mac-arm64/Meeting Transcriber.app/Contents/Resources/codex/runtime-manifest.json"
+    resourceRoot: "mac-arm64/psiu.app/Contents/Resources",
+    sidecar: "mac-arm64/psiu.app/Contents/Resources/sidecar/meeting-transcriber-sidecar",
+    sbom: "mac-arm64/psiu.app/Contents/Resources/SBOM.cdx.json",
+    codex: "mac-arm64/psiu.app/Contents/Resources/codex/codex",
+    codexManifest: "mac-arm64/psiu.app/Contents/Resources/codex/runtime-manifest.json"
   });
   assert.equal(
     packagedResourceRelativePaths({
       platform: "darwin",
       arch: "x64",
-      productName: "Meeting Transcriber",
+      productName: "psiu",
       executableName: "meeting-transcriber-sidecar"
     }).resourceRoot,
-    "mac/Meeting Transcriber.app/Contents/Resources"
+    "mac/psiu.app/Contents/Resources"
   );
 
   for (const target of [
@@ -57,7 +57,7 @@ test("packaged resource discovery derives one exact supported package root", () 
     assert.throws(
       () => packagedResourceRelativePaths({
         ...target,
-        productName: "Meeting Transcriber",
+        productName: "psiu",
         executableName: "meeting-transcriber-sidecar"
       }),
       /does not support/
@@ -67,7 +67,7 @@ test("packaged resource discovery derives one exact supported package root", () 
     () => packagedResourceRelativePaths({
       platform: "darwin",
       arch: "arm64",
-      productName: "../Meeting Transcriber",
+      productName: "../psiu",
       executableName: "meeting-transcriber-sidecar"
     }),
     /safe path segment/
@@ -85,7 +85,7 @@ test("packaged resource discovery derives one exact supported package root", () 
   ]);
   for (const invalidPath of [
     "mac-arm64/not-an-app/Contents/Resources/sidecar/meeting-transcriber-sidecar",
-    "mac-arm64/Meeting Transcriber.app/Contents/Frameworks/Helper.app/Contents/Resources/SBOM.cdx.json",
+    "mac-arm64/psiu.app/Contents/Frameworks/Helper.app/Contents/Resources/SBOM.cdx.json",
     "win-unpacked.tmp/resources/sidecar/meeting-transcriber-sidecar.exe",
     "loose/resources/SBOM.cdx.json"
   ]) {
@@ -209,22 +209,22 @@ test("signed-build credential preflight is host-specific and fail-closed", () =>
 test("signature verification targets every Windows native binary and the outer macOS app", async () => {
   const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), "meeting-transcriber-signatures-"));
   try {
-    const appDirectory = path.join(temporaryDirectory, "mac-arm64", "Meeting Transcriber.app");
+    const appDirectory = path.join(temporaryDirectory, "mac-arm64", "psiu.app");
     await mkdir(path.join(appDirectory, "Contents", "MacOS"), { recursive: true });
     const helperAppDirectory = path.join(
       appDirectory,
       "Contents",
       "Frameworks",
-      "Meeting Transcriber Helper.app",
+      "psiu Helper.app",
       "Contents",
       "MacOS"
     );
     await mkdir(helperAppDirectory, { recursive: true });
     await mkdir(path.join(temporaryDirectory, "win-unpacked", "resources"), { recursive: true });
-    await writeFile(path.join(appDirectory, "Contents", "MacOS", "Meeting Transcriber"), "fixture");
-    await writeFile(path.join(helperAppDirectory, "Meeting Transcriber Helper"), "fixture");
-    await writeFile(path.join(temporaryDirectory, "Meeting Transcriber.dmg"), "fixture");
-    await writeFile(path.join(temporaryDirectory, "win-unpacked", "Meeting Transcriber.exe"), "fixture");
+    await writeFile(path.join(appDirectory, "Contents", "MacOS", "psiu"), "fixture");
+    await writeFile(path.join(helperAppDirectory, "psiu Helper"), "fixture");
+    await writeFile(path.join(temporaryDirectory, "psiu.dmg"), "fixture");
+    await writeFile(path.join(temporaryDirectory, "win-unpacked", "psiu.exe"), "fixture");
     await writeFile(path.join(temporaryDirectory, "win-unpacked", "resources", "runtime.dll"), "fixture");
     await writeFile(path.join(temporaryDirectory, "win-unpacked", "resources", "extension.pyd"), "fixture");
     await writeFile(path.join(temporaryDirectory, "win-unpacked", "resources", "ignored.txt"), "fixture");
@@ -242,7 +242,7 @@ test("signature verification targets every Windows native binary and the outer m
       platform: "darwin",
       distDirectory: temporaryDirectory
     });
-    assert.deepEqual(macTargets.map((target) => path.basename(target)), ["Meeting Transcriber.app"]);
+    assert.deepEqual(macTargets.map((target) => path.basename(target)), ["psiu.app"]);
   } finally {
     await rm(temporaryDirectory, { recursive: true, force: true });
   }

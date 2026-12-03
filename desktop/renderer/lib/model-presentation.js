@@ -11,7 +11,9 @@ const LANGUAGE_MODES = new Set(["multilingual", "english_only"]);
 
 export function sanitizeCatalogDto(value) {
   if (!isRecord(value) || !hasExactKeys(value, ["defaultModelId", "models", "translation"])) return null;
-  if (value.defaultModelId !== "small" || !Array.isArray(value.models) || value.models.length !== MODEL_COUNT) return null;
+  if (value.defaultModelId !== "small" || !Array.isArray(value.models)) return null;
+  const nativeCount = value.models.some((model) => model?.id === "parakeet-ultra") ? 1 : 0;
+  if (value.models.length !== MODEL_COUNT + nativeCount) return null;
 
   const ids = new Set();
   let previousTier = -1;

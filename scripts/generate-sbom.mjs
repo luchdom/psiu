@@ -47,7 +47,19 @@ const runtimeComponents = [
     scope: "required",
     properties: [{ name: "luchdom:evidence:path", value: cpython.evidencePath }]
   },
-  ...inventory.packagedRuntime.pythonPackages.map(pythonRuntimeComponent)
+  ...inventory.packagedRuntime.pythonPackages.map(pythonRuntimeComponent),
+  ...(inventory.packagedRuntime.nativeLibraries ?? []).map((library) => ({
+    type: "library",
+    "bom-ref": `pkg:generic/${library.name}@${library.version}`,
+    name: library.name,
+    version: library.version,
+    scope: "required",
+    licenses: [{ license: { id: library.license } }],
+    properties: [
+      { name: "luchdom:evidence:path", value: library.evidencePath },
+      { name: "luchdom:source:revision", value: library.revision }
+    ]
+  }))
 ].sort((left, right) => left["bom-ref"].localeCompare(right["bom-ref"]));
 
 const buildTools = inventory.buildEnvironment.tools.map(({ name, version, canonicalName }) => ({

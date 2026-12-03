@@ -11,11 +11,11 @@ const TRAY_STATE_VALUES = Object.freeze([
 const TRAY_STATE_SET = new Set(TRAY_STATE_VALUES);
 
 const PRESENTATIONS = Object.freeze({
-  idle: Object.freeze({ label: "Ready to start", symbol: "play", color: "#526071" }),
-  preparing: Object.freeze({ label: "Preparing local model — not recording", symbol: "hourglass", color: "#a15c00" }),
-  transcribing: Object.freeze({ label: "Recording", symbol: "wave", color: "#c3262e" }),
-  error: Object.freeze({ label: "Needs attention", symbol: "alert", color: "#c3262e" }),
-  stopped: Object.freeze({ label: "Stopped — recording stopped", symbol: "stop", color: "#526071" })
+  idle: Object.freeze({ label: "Ready to start", symbol: "brand", color: "#3e837d" }),
+  preparing: Object.freeze({ label: "Preparing local model — not recording", symbol: "hourglass", color: "#986323" }),
+  transcribing: Object.freeze({ label: "Recording", symbol: "wave", color: "#cb5362" }),
+  error: Object.freeze({ label: "Needs attention", symbol: "alert", color: "#cb5362" }),
+  stopped: Object.freeze({ label: "Stopped — recording stopped", symbol: "stop", color: "#536e76" })
 });
 
 export const TRAY_STATES = TRAY_STATE_VALUES;
@@ -80,7 +80,7 @@ export function createTrayController({
     const statusLabel = elapsed ? `${presentation.label} ${elapsed}` : presentation.label;
 
     tray.setImage(createStateImage(nativeImage, state, platform));
-    tray.setToolTip(`Meeting Transcriber — ${statusLabel}`);
+    tray.setToolTip(`psiu — ${statusLabel}`);
     if (platform === "darwin" && typeof tray.setTitle === "function") {
       tray.setTitle(elapsed ? ` REC ${elapsed}` : "");
     }
@@ -120,9 +120,9 @@ export function buildMenuTemplate({ state, statusLabel, showWindow, requestStop,
       : state === "transcribing"
         ? { label: "Stop transcription", click: requestStop }
         : { label: "Start transcription…", click: () => showWindow({ focusStart: true }) },
-    { label: "Show Meeting Transcriber", click: () => showWindow({ focusStart: false }) },
+    { label: "Show psiu", click: () => showWindow({ focusStart: false }) },
     { type: "separator" },
-    { label: "Quit Meeting Transcriber", click: requestQuit }
+    { label: "Quit psiu", click: requestQuit }
   ];
 }
 
@@ -167,15 +167,24 @@ function createTrayIconPng({ color, symbol }) {
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
       const distance = Math.hypot(x - 10.5, y - 10.5);
-      if (distance >= 8.2 && distance <= 10) paint(x, y);
+      if (symbol !== "brand" && distance >= 8.2 && distance <= 10) paint(x, y);
     }
   }
 
-  if (symbol === "play") {
-    for (let column = 0; column < 7; column += 1) {
-      const halfHeight = Math.floor(column / 2);
-      paintRect(8 + column, 10 - halfHeight, 1, halfHeight * 2 + 2);
-    }
+  if (symbol === "brand") {
+    // The open bowl and short inner stroke keep the psiu mark clear at menu-bar size.
+    paintRect(3, 9, 3, 12);
+    paintRect(7, 2, 8, 2);
+    paintRect(5, 3, 3, 3);
+    paintRect(4, 5, 2, 5);
+    paintRect(14, 3, 3, 2);
+    paintRect(16, 4, 2, 3);
+    paintRect(17, 6, 2, 5);
+    paintRect(15, 10, 3, 3);
+    paintRect(13, 12, 3, 2);
+    paintRect(9, 13, 5, 2);
+    paintRect(8, 8, 2, 3);
+    paintRect(9, 6, 4, 2);
   } else if (symbol === "hourglass") {
     paintRect(7, 6, 8, 2);
     paintRect(7, 14, 8, 2);

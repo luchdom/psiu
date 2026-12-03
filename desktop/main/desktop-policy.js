@@ -46,8 +46,8 @@ export function createBackendStartOptions(value, { userDataPath, catalog } = {})
   return Object.freeze({
     model: value.model,
     language: model.languageMode === "english_only" ? "en" : value.language,
-    device: "cpu",
-    compute: "int8",
+    device: value.model === "parakeet-ultra" ? "ane" : "cpu",
+    compute: value.model === "parakeet-ultra" ? "default" : "int8",
     download_root: path.join(modelsRoot, "asr"),
     diarization: value.diarization ? "online" : "off",
     diarization_model: path.join(modelsRoot, catalog.getSpeakerFileName()),

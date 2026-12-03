@@ -44,3 +44,16 @@ test("renderer catalog DTO validation fails closed and language locking is metad
   assert.equal(formatDownloadBytes(486_400_000), "486 MB");
   assert.equal(formatDownloadBytes(1_530_000_000), "1.53 GB");
 });
+
+test("the renderer accepts the Apple Silicon catalog with Parakeet alongside Whisper", async () => {
+  const source = await readFile(manifestUrl, "utf8");
+  const trusted = createModelCatalogFromJson(source, { platform: "darwin", arch: "arm64" }).getRendererDto();
+  const dto = structuredClone(trusted);
+  const catalog = sanitizeCatalogDto(dto);
+  assert.ok(catalog);
+  assert.equal(catalog.models.length, 15);
+  assert.equal(groupCatalogModels(catalog).find(({ tier }) => tier === "balanced").models.length, 4);
+  assert.equal(getEffectiveLanguage(catalog.models.find(({ id }) => id === "parakeet-ultra"), "pt"), "pt");
+  dto.models.pop();
+  assert.equal(sanitizeCatalogDto(dto), null);
+});

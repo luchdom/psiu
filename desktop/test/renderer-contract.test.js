@@ -9,12 +9,15 @@ test("the hidden attribute always removes reconciled empty-state content", async
 
 test("model choices remain legible and the English-only explanation survives the minimum layout", async () => {
   const styles = await readFile(new URL("../renderer/styles.css", import.meta.url), "utf8");
+  const html = await readFile(new URL("../renderer/index.html", import.meta.url), "utf8");
   const minimumLayout = styles.slice(
-    styles.indexOf("@media (max-width: 880px)"),
-    styles.indexOf("@media (prefers-color-scheme: dark)")
+    styles.lastIndexOf("@media (max-width: 799px)")
   );
 
+  assert.ok(minimumLayout.startsWith("@media (max-width: 799px)"));
   assert.match(styles, /\.compact-field\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s);
+  assert.match(html, /id="language-select" aria-describedby="language-help"/);
+  assert.match(html, /id="language-help"[^>]*>English is fixed for this model\./);
   assert.doesNotMatch(minimumLayout, /\.field-help/);
 });
 
@@ -29,9 +32,9 @@ test("the rendered product is English and exposes the functional model, language
   const html = await readFile(new URL("../renderer/index.html", import.meta.url), "utf8");
 
   assert.match(html, /<html lang="en">/);
-  assert.match(html, />Meeting Transcriber</);
-  assert.match(html, /Private on this device/);
-  assert.match(html, />Save copy…</);
+  assert.match(html, />psiu</);
+  assert.match(html, /id="privacy-note"[^>]*>Audio is never saved\./);
+  assert.match(html, /id="save-transcript"[^>]*aria-label="Save transcript copy"/);
   assert.match(html, /<dialog id="settings-dialog"/);
   assert.match(html, /id="diarization-toggle"/);
   assert.match(html, /id="translation-toggle"/);
@@ -59,17 +62,25 @@ test("the rendered product is English and exposes the functional model, language
   assert.doesNotMatch(html, /Transcri(?:ção|cao)|Configurações|Salvar|Microfone|Áudio da reunião/i);
 });
 
-test("the Conversation Weave identity is visible in the renderer and wired into desktop packaging", async () => {
-  const [html, styles, main, packageJson] = await Promise.all([
+test("the psiu identity is visible in the renderer and wired into desktop packaging", async () => {
+  const [html, styles, main, packageJson, mark, theme] = await Promise.all([
     readFile(new URL("../renderer/index.html", import.meta.url), "utf8"),
     readFile(new URL("../renderer/styles.css", import.meta.url), "utf8"),
     readFile(new URL("../main/index.js", import.meta.url), "utf8"),
-    readFile(new URL("../../package.json", import.meta.url), "utf8")
+    readFile(new URL("../../package.json", import.meta.url), "utf8"),
+    readFile(new URL("../renderer/assets/mark.svg", import.meta.url), "utf8"),
+    readFile(new URL("../renderer/theme.css", import.meta.url), "utf8")
   ]);
-  const packaging = JSON.parse(packageJson).build;
+  const metadata = JSON.parse(packageJson);
+  const packaging = metadata.build;
+  assert.equal(metadata.name, "psiu");
+  assert.equal(packaging.productName, metadata.name);
+  assert.equal(packaging.mac.extendInfo.CFBundleName ?? packaging.productName, packaging.productName);
+  const accent = theme.match(/--accent:\s*(#[0-9a-f]{6});/i)[1];
+  assert.ok(mark.includes(`stroke="${accent}"`));
 
   assert.match(html, /<link rel="icon" type="image\/png" href="\.\.\/build\/icon\.png">/);
-  assert.match(html, /<img class="app-logo" src="\.\.\/build\/icon\.png" width="48" height="48" alt="">/);
+  assert.match(html, /<img class="app-logo" src="\.\/assets\/mark\.svg" width="36" height="36" alt="">/);
   assert.match(styles, /\.app-logo\s*\{/);
   assert.match(main, /icon: applicationIcon/);
   assert.equal(packaging.win.icon, "desktop/build/icon.ico");
@@ -138,7 +149,7 @@ test("ChatGPT assistance is overt, lazy, managed, and renderer-bounded", async (
   assert.doesNotMatch(html, /Import from clipboard|Remove key|separately billed OpenAI API key/);
   assert.match(html, /id="provider-account-status" role="status" aria-live="polite"/);
   assert.match(html, /does not read your ChatGPT conversations, custom GPTs, apps, or connectors/);
-  assert.match(app, /function openSettings\(\)[^]*?showModal\(\);\s*void refreshProviderStatus\(\);/);
+  assert.match(app, /function openSettings\(section\)[^]*?showModal\(\);[^]*?void refreshProviderStatus\(\);/);
   assert.equal((app.match(/bridge\.getProviderStatus\(\)/g) ?? []).length, 1);
   assert.match(app, /providerStatus\?\.runtimeState !== "ready"/);
   assert.match(app, /providerStatus\?\.removable !== true/);
@@ -185,14 +196,14 @@ test("meeting assistance is overt, question-only, consent-gated, and isolated fr
   ]);
 
   assert.equal(html.indexOf('id="transcript-heading"') < html.indexOf('id="assist-heading"'), true);
-  assert.match(html, />Meeting Copilot</);
-  assert.match(html, /finalized transcript text\. Nothing is sent until you choose Send\./);
+  assert.match(html, /id="assist-heading">Copilot</);
+  assert.match(html, /Share meeting context with ChatGPT for this meeting\./);
   assert.match(html, /id="assist-question"[^>]*maxlength="1000"/s);
   assert.match(html, /id="assist-consent" type="checkbox"/);
   assert.match(html, />Send to ChatGPT</);
   assert.match(html, /<dialog id="assist-context-dialog"[^>]*aria-labelledby="assist-context-dialog-title"/);
-  assert.match(html, /read-only view shows the finalized context available now/);
-  assert.match(html, /Send freezes a fresh exact pack immediately before your request/);
+  assert.match(html, /Review the transcript and private context selected for ChatGPT/);
+  assert.match(html, /Send uses the latest finalized text/);
   assert.match(html, />Return to question</);
   assert.doesNotMatch(html, /assist-(?:objective|private-context|ephemeral-context)/);
 
@@ -311,8 +322,8 @@ test("meeting assistance is overt, question-only, consent-gated, and isolated fr
   assert.match(app, /\["INPUT", "TEXTAREA", "SELECT"\]\.includes\(target\.tagName\)/);
   assert.match(app, /target\.closest\("\[contenteditable\]:not\(\[contenteditable='false'\]\)"\)/);
   assert.match(app, /!event\.target\?\.closest\?\.\("dialog"\)/);
-  assert.match(styles, /\.assist-panel\s*\{/);
-  assert.match(styles, /@media \(prefers-reduced-motion: reduce\)[^]*?\.assist-progress-mark/s);
+  assert.match(styles, /\.assist-panel,\s*\.debrief-panel\s*\{/);
+  assert.doesNotMatch(styles, /\.assist-progress-mark\s*\{[^}]*animation:/);
 });
 
 test("selected settings drive start, successful stop precedes autosave, and failed starts restore transcript aliases", async () => {
@@ -430,7 +441,7 @@ test("window close cancels and stops capture before waiting for a delayed start"
   assert.match(app, /capture\.start\(selection, \{ signal: startSignal \}\)/);
 });
 
-test("the v0.6 workspace keeps recording permission separate, tabs native, and overlay hooks optional", async () => {
+test("the workspace keeps recording permission separate, assistance optional, and overlay hooks optional", async () => {
   const [html, app, styles] = await Promise.all([
     readFile(new URL("../renderer/index.html", import.meta.url), "utf8"),
     readFile(new URL("../renderer/app.js", import.meta.url), "utf8"),
@@ -439,32 +450,32 @@ test("the v0.6 workspace keeps recording permission separate, tabs native, and o
 
   assert.match(html, /class="capture-ribbon" aria-label="Transcription controls"/);
   assert.match(html, /id="ribbon-elapsed"[^>]*datetime="PT0S"/);
-  assert.match(app, /elements\.ribbonElapsed\.textContent = elements\.elapsed\.textContent;/);
-  assert.match(html, /Visible capture:<\/strong> start only when everyone has been informed and you have permission\./);
+  assert.match(app, /elements\.ribbonElapsed\.textContent = \[hours, minutes, seconds\]/);
+  assert.match(html, /Make sure everyone knows you are transcribing and has given permission\./);
   assert.match(html, /<dialog id="session-consent-dialog"[^>]*aria-labelledby="session-consent-title"/);
   assert.match(html, />Start local transcription\?<\/h2>/);
   assert.match(html, />I have permission — start</);
-  assert.match(html, /This is separate from Copilot\. No transcript or private context is sent to ChatGPT/);
+  assert.match(html, /Sending text to ChatGPT needs a separate approval\./);
   assert.match(app, /else if \(!state\.active\) openSessionConsent\(\);/);
   assert.match(app, /function confirmSessionConsent\(\) \{\s*closeSessionConsent\(\);\s*void beginStartSession\(\);/s);
   assert.match(app, /sessionConsentDialog\.addEventListener\("close"[^]*?returnTarget\.focus\(\)/s);
 
-  assert.match(html, /role="tablist" aria-label="Meeting workspace tabs"/);
-  assert.match(html, /id="workspace-tab-copilot"[^>]*role="tab"[^>]*aria-controls="workspace-panel-copilot"/);
-  assert.match(html, /id="workspace-tab-debrief"[^>]*role="tab"[^>]*aria-controls="workspace-panel-debrief"/);
-  assert.match(html, /id="workspace-panel-copilot"[^>]*role="tabpanel"/);
-  assert.match(html, /id="workspace-panel-debrief"[^>]*role="tabpanel"/);
-  assert.match(app, /function handleWorkspaceTabKeydown\(event\)[^]*?\["ArrowLeft", "ArrowRight", "Home", "End"\]/s);
-  assert.match(app, /function setWorkspaceTab\(tab, \{ focus = false \} = \{\}\)/);
+  assert.match(html, /role="group" aria-label="Meeting views"/);
+  for (const view of ["copilot", "debrief"]) {
+    assert.match(html, new RegExp(`id="workspace-tab-${view}"[^>]*aria-expanded="false"[^>]*aria-controls="workspace-panel-${view}"`));
+    assert.match(html, new RegExp(`id="workspace-panel-${view}"[^>]*role="region"[^>]*hidden`));
+  }
+  assert.match(app, /event.key === "Escape" && activeWorkspaceTab/);
+  assert.match(app, /opener\?\.focus\(\)/);
   assert.match(html, /Generated on this device/);
-  assert.match(html, /Portuguese translations stay with the transcript and are not used to create debrief claims\./);
+  assert.match(html, /The debrief uses finalized original text\. Portuguese translations stay in the transcript\./);
   assert.match(app, /function prefillCopilotQuestion\(value\)[^]*?elements\.assistQuestion\.value = value\.slice[^]*?handleAssistQuestionInput\(\)[^]*?elements\.assistQuestion\.focus\(\)/s);
   const prefillFunction = app.slice(app.indexOf("function prefillCopilotQuestion"), app.indexOf("function checkEngineSetup"));
   assert.doesNotMatch(prefillFunction, /requestAssist\(|setAssistConsent\(/);
   assert.match(app, /button\.title = "Prefill the question\. This does not send anything\."/);
 
-  assert.match(html, /id="toggle-overlay"[^>]*hidden>Show overlay<\/button>/);
-  assert.match(app, /overlayStatus\?\.visible \? "Hide overlay" : "Show overlay"/);
+  assert.match(html, /id="toggle-overlay"[^>]*aria-label="Show companion"[^>]*hidden/);
+  assert.match(app, /overlayStatus\?\.visible \? "Hide companion" : "Show companion"/);
   assert.match(html, /id="overlay-settings-section"[^>]*hidden/);
   assert.match(app, /function hasOverlayBridge\(\) \{\s*return typeof bridge\?\.getOverlayStatus === "function";/s);
   assert.match(app, /typeof bridge\?\.onOverlayStatus === "function"/);
@@ -494,8 +505,12 @@ test("the v0.6 workspace keeps recording permission separate, tabs native, and o
   assert.match(app, /Math\.max\(0\.6, opacityValue\)/);
   assert.match(html, /private mode is not stealth/i);
 
-  assert.match(styles, /grid-template-columns: 260px minmax\(0, 1fr\) 360px;/);
-  assert.match(styles, /@media \(max-width: 1439px\) and \(min-width: 1120px\)[^]*?grid-template-columns: 232px minmax\(0, 1fr\) 320px;/s);
-  assert.match(styles, /@media \(max-width: 1119px\) and \(min-width: 880px\)/);
-  assert.match(styles, /@media \(max-width: 879\.98px\)[^]*?overflow-x: hidden;[^]*?grid-template-columns: 1fr;/s);
+  const settings = html.slice(html.indexOf('<dialog id="settings-dialog"'), html.indexOf('<dialog id="local-delete-dialog"'));
+  assert.match(settings, /id="meeting-setup-heading"/);
+  assert.match(settings, /id="source-system"/);
+  assert.match(settings, /id="provider-disclosure-summary"/);
+  const composer = html.slice(html.indexOf('id="assist-expanded"'), html.indexOf('id="workspace-panel-debrief"'));
+  assert.match(composer, /id="assist-privacy-settings"/);
+  assert.doesNotMatch(composer, /provider-disclosure-summary|assist-request-preview|provider-policy-version/);
+  assert.match(styles, /@media \(max-width: 799px\)[^]*?\.transcript-panel \{ display: none;/s);
 });

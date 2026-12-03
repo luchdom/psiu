@@ -1,0 +1,5 @@
+html, body { height: auto; min-height: 100%; overflow: auto; }
+body { background: var(--canvas); }
+.catalogue { display: grid; gap: 32px; max-width: 760px; padding: 32px 20px; margin: auto; }
+.catalogue section { display: grid; gap: 12px; }
+.examples { display: flex; flex-wrap: wrap; gap: 8px; }

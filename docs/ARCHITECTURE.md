@@ -6,7 +6,7 @@ Current source release: **v0.11.0**.
 
 ```text
 system loopback ─> AudioWorklet ─> mono 16 kHz PCM ─> Electron IPC ─> Python JSONL sidecar
-                                                                      ├─> faster-whisper text
+                                                                      ├─> faster-whisper or native Parakeet text
                                                                       ├─> optional speaker embedding/clustering
 microphone ─────> AudioWorklet ─> mono 16 kHz PCM ────────────────────┘
                                                                       │
@@ -21,6 +21,8 @@ microphone ─────> AudioWorklet ─> mono 16 kHz PCM ──────
 ```
 
 The two audio sources stay separate from capture through inference. That gives a truthful `You` versus `Meeting audio` distinction, preserves source overlap, and avoids destroying source information by mixing. Optional local speaker clustering adds provisional anonymous IDs only to silence-delimited system-audio utterances.
+
+When both sources are selected, microphone acquisition requests `echoCancellation: { exact: "all" }` and verifies the applied track setting. Electron 44's Chromium can use all computer playback as the echo reference; ordinary `true` can select cancellation limited to Chromium's own output and leave audio from other applications audible to the microphone. Unsupported all-system cancellation falls back visibly to ordinary cancellation with headphones guidance. Permission and device failures remain capture errors. Microphone-only capture retains ordinary cancellation without requesting an additional system-output reference. This operates on microphone audio before segmentation; transcript rows are not deleted by text similarity, so a user's repeated words or interruptions remain eligible for transcription.
 
 ## Responsibilities
 
@@ -38,7 +40,7 @@ The two audio sources stay separate from capture through inference. That gives a
 
 ### Sandboxed renderer
 
-- Requests capture only after the visible start action and an explicit per-start recording-permission confirmation.
+- Starts transcription only after the selected sources pass setup and the user confirms the meeting. An explicit device check can open an input briefly. It closes the first delivered audio frame without copying its samples. It does not start the backend.
 - Stops Chromium's required display video track immediately; video frames are never read or stored.
 - Uses an `AudioWorklet` and deterministic streaming resampler to produce signed 16-bit little-endian, mono, 16 kHz packets.
 - Builds the model picker from the sanitized catalog instead of maintaining a second model allowlist.
@@ -47,8 +49,8 @@ The two audio sources stay separate from capture through inference. That gives a
 - Reports only an exact tray-state enum and accepts only fixed focus/stop tray actions; transcript text, errors, paths, and participant data never enter native tray content.
 - Can choose Off or ChatGPT, request a privacy-safe connection/runtime/model status, and trigger Connect, Cancel sign-in, or Sign out. The renderer never receives an OAuth URL, access/refresh token, account email/ID, credential path, arbitrary provider URL, or raw provider exception.
 - Chooses one immutable built-in meeting profile and up to 12 compatible exact context-pack revisions before Start. Local pack management can display and edit pack bodies, but ongoing Assist status, request-preview, and Review-context DTOs contain only content-free profile and pack metadata.
-- Presents the wide three-region workspace with setup on the left, live transcript in the center, and Copilot/Debrief tabs on the right, then progressively collapses and stacks those regions at narrower widths.
-- Presents Copilot in the insight rail, optionally reviews the main-owned finalized transcript plus content-free meeting-context summary, submits only an explicit question after current-version meeting consent, and renders provider events in state that is separate from `TranscriptStore`. Profile quick actions only prefill this question and never auto-send.
+- Opens the live transcript at full width. The optional assistance pane sits beside it on desktop. The transport shows capture status, model preparation and elapsed time.
+- Presents Copilot in the optional assistance pane, optionally reviews the main-owned finalized transcript plus content-free meeting-context summary, submits only an explicit question after current-version meeting consent, and renders provider events in state that is separate from `TranscriptStore`. Profile quick actions only prefill this question and never auto-send.
 - Owns the ephemeral editable `DebriefStore`, validates exact transcript sources, resolves source timestamps with current speaker aliases, keeps generated/manual provenance and action-field certainty, renders honest document states, and serializes the reviewed local draft to Markdown for main-owned copy/export. The current UI exposes edit/remove for generated items, not an Add-item control.
 - Uses session, request, context-revision, and event-sequence checks to reject late, superseded, out-of-order, or cross-meeting assistance output. Session transitions and every accepted final invalidate older status/consent reads; main captures the context after its awaited authentication-status read, and the renderer applies only the exact current status generation. Because Electron invoke replies and streamed renderer events use separate channels, a renderer-owned attempt latches only a strictly accepted terminal event and waits for that event after the invoke reply. A local terminal-delivery timeout blocks another request against the same context revision until a new final or meeting replaces that identity. A newer transcript revision marks an accepted result as based on an earlier frozen context rather than silently changing its provenance.
 
@@ -58,7 +60,8 @@ The two audio sources stay separate from capture through inference. That gives a
 - Segments each source independently using RMS-based voice activity, pre-roll, silence endpointing, and a maximum utterance length.
 - Gives every transcript event an immutable session ID so late output from an old process cannot enter a new meeting.
 - Holds queued and active inference PCM within a 32 MiB budget. It coalesces optional partials first and fails closed with an explicit overload event before accepting a final that would exceed the budget.
-- Loads `faster-whisper` lazily, resolves every model through the strict manifest, and keeps inference behind a small `configure / prepare / transcribe / close` interface.
+- Selects Faster-Whisper or, for `parakeet-ultra` on Apple Silicon, a persistent Swift/FluidAudio helper behind the same `configure / prepare / transcribe / close` interface. Native PCM and JSONL responses are bounded and timed out; each job resets decoder state. Model changes close the old runtime.
+- Resolves every model through the strict manifest. Parakeet imports a matching verified Coucou cache into app-owned storage before falling back to a pinned download. The Swift loader has network access disabled. Auto-mode Parakeet language confidence is derived from local text recognition, not an acoustic model.
 - Emits cache-check, download, verification, local-initialization, optional speaker-preparation, and optional translation download/conversion/preparation phases without exposing filesystem paths or claiming an unavailable aggregate percentage.
 - Optionally loads a local WeSpeaker ONNX embedding model through `sherpa-onnx`, clusters up to 16 meeting speakers in memory, and fails soft to source labels if that model is unavailable.
 - Optionally loads the verified CTranslate2 English-to-pt-BR model, emits the canonical original final before queuing eligible finalized English on one bounded translation worker, and preserves the original if preparation, inference, or translation backpressure fails.
@@ -67,7 +70,7 @@ The protocol is documented in [backend/README.md](../backend/README.md).
 
 ## Overt workspace and companion boundary
 
-The v0.7.0 renderer is an overt meeting workspace rather than a concealed assistant. Its wide layout has three regions: a setup rail for capture/model/profile/private-context controls, a canonical live-transcript region, and an insight rail with Copilot and Debrief tabs. At medium widths the setup rail moves above the other two and can collapse; at narrow widths all three regions stack. Responsive layout changes presentation only and do not change ownership of capture, transcript, context, debrief, or provider state.
+The desktop workspace opens to the transcript. The transport provides Start, Stop and Meeting setup. Copilot and Debrief share an optional pane. Below 800 CSS pixels the pane replaces the reading area until closed. The main process retains ownership of data access and consent. [Desktop design system](../DESIGN.md)
 
 Recording and hosted assistance use separate gates. Every local Start opens a renderer-owned modal that states audio stays local/not saved and requires the user to confirm participant knowledge and recording permission before capture APIs are called. Each ChatGPT transmission separately requires the current meeting disclosure plus an explicit Send. Accepting either gate does not accept the other; neither profile/private-context setup nor provider consent starts audio capture.
 
@@ -134,7 +137,7 @@ Every destination-chain component is inspected lexically and links, reparse poin
 
 Selecting a model updates settings only. Network access does not begin until **Start transcription** needs an unprovisioned model. The UI reports cache checking, downloading, and hashing as separate phases; multi-gigabyte models can spend visible time in verification.
 
-The speaker entry uses a fixed sherpa-onnx commit and release asset plus an exact file size and SHA-256 digest. The translation entry pins the Helsinki upstream revision, the dated 863,398,393-byte Tatoeba archive, every archive member, the CTranslate2 version and quantization, and the expected converted Windows x64 outputs.
+The speaker entry uses a fixed sherpa-onnx commit and release asset plus an exact file size and SHA-256 digest. The translation entry pins the Helsinki upstream revision, the dated 863,398,393-byte Tatoeba archive, every archive member, the CTranslate2 version and quantization, and the expected converted outputs shared by Windows x64 and macOS Apple Silicon.
 
 The main process exposes a sanitized catalog DTO for display and settings validation. The renderer can choose a known ID, but it cannot supply a repository, revision, URL, local path, or checksum.
 
@@ -168,7 +171,7 @@ The ChatGPT adapter buffers agent deltas and releases text only after the author
 
 ## Translation semantics and ordering
 
-Translation mode is `off` by default. The only current enabled mode is local English to Brazilian Portuguese on Windows x64.
+Translation mode is `off` by default. The only current enabled mode is local English to Brazilian Portuguese on Windows x64 and macOS Apple Silicon.
 
 Original ASR text is always canonical. Replaceable partials have no translation. A finalized segment is eligible only when English is explicitly selected or automatic detection reports English with confidence of at least `0.80`. Eligible final text is translated with the `>>pob<<` target token, while non-English or low-confidence text remains unchanged.
 
@@ -206,9 +209,9 @@ This boundary lets a future engine use a native streaming recognizer, local WebS
 
 ## Platform boundary
 
-Windows 11 capture, local inference, and the local debrief implementation have been exercised in this workspace. The built-in macOS system-audio path uses Electron's native picker and is gated to macOS 15 or newer; microphone-only capture remains available below that gate. Tray, login-item, overlay, shortcut, persistence, hardening, display-recovery, and debrief decisions are covered by deterministic policy/contract tests. An isolated Windows source-app runtime acceptance also passed for the responsive workspace, permission dialog, overlay mode/policy transitions, settings restart persistence, and click-through recovery; unavailable non-recovery shortcuts were isolated and reported truthfully. Actual macOS menu-bar, login-item, capture, content protection, always-on-top, global-shortcut, overlay, Assist, local-debrief lifecycle/edit/source-navigation/copy/export, Apple Silicon performance, signing, notarization, and packaging behavior remains In Review until tested on hardware.
+Windows 11 capture, local inference, and the local debrief implementation have been exercised in this workspace. The built-in macOS system-audio path explicitly requests all-system CoreAudio Tap loopback and is gated to macOS 15 or newer; microphone-only capture remains available below that gate. Tray, login-item, overlay, shortcut, persistence, hardening, display-recovery, and debrief decisions are covered by deterministic policy/contract tests. An isolated Windows source-app runtime acceptance also passed for the responsive workspace, permission dialog, overlay mode/policy transitions, settings restart persistence, and click-through recovery; unavailable non-recovery shortcuts were isolated and reported truthfully. Actual macOS menu-bar, login-item, capture, content protection, always-on-top, global-shortcut, overlay, Assist, local-debrief lifecycle/edit/source-navigation/copy/export, Apple Silicon performance, signing, notarization, and packaging behavior remains In Review until tested on hardware.
 
-Local translation is currently enabled only for Windows x64. The INT8 converted output was reproduced twice with identical hashes on that platform. The macOS setting stays unavailable until the conversion outputs and runtime behavior are verified on Intel and Apple Silicon as applicable; the application does not assume that Windows conversion hashes are portable.
+Local translation is enabled for Windows x64 and macOS Apple Silicon. On macOS 26.5 / Apple M5 Pro, CTranslate2 4.8.1 reproduced all seven pinned converted artifacts after canonicalizing JSON line endings to CRLF. The binary model remains identical; the existing size and SHA-256 verification is unchanged. Intel Macs remain gated pending independent conversion/runtime validation.
 
 The source repository provides repo-relative, idempotent Windows and macOS bootstrap scripts. After the user installs Node.js 22+, pnpm 10+, and official CPython 3.12.x, one command creates `backend/.venv`, installs the constrained editable backend, verifies the pinned CTranslate2 and SentencePiece imports, installs the frozen pnpm lockfile, and runs the source checks.
 
@@ -233,7 +236,7 @@ The v0.7.0 local-debrief core passed 30 focused tests before desktop integration
 ## Staged roadmap
 
 1. Run a real 60-minute Windows desktop meeting with English-to-pt-BR translation enabled through system-audio capture, Electron IPC, renderer reconciliation, and autosave; measure end-to-end latency, dropped-audio behavior, anonymous-label stability, and local-debrief accuracy, attribution, false positives, source navigation, edits, and exported-file privacy.
-2. Validate macOS system audio, microphone capture, speaker clustering, ASR performance, `safeStorage` private-context behavior, Codex keyring-backed ChatGPT authentication, Assist, local-debrief lifecycle/edit/source-navigation/copy/export, overlay content protection/always-on-top/global shortcuts/display recovery, and deterministic local translation conversion/runtime behavior on actual macOS hardware before enabling its translation toggle.
+2. Validate macOS system audio, microphone capture, speaker clustering, ASR performance, `safeStorage` private-context behavior, Codex keyring-backed ChatGPT authentication, Assist, local-debrief lifecycle/edit/source-navigation/copy/export, overlay content protection/always-on-top/global shortcuts/display recovery, and sustained local translation behavior on actual macOS hardware. Apple Silicon conversion hashes and short inference checks are recorded in PLATFORM-COMPATIBILITY.md; Intel translation remains disabled.
 3. Decide whether an explicit opt-in audio-retention mode is acceptable for a stronger offline, overlap-aware speaker correction pass.
 4. Decide whether to port the proven live subsystem into a Vibe fork or continue this shell.
 5. Validate the overt tray experience on macOS hardware, then add meeting detection, retention controls, and a bundled/signed runtime.

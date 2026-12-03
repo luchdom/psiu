@@ -12,10 +12,11 @@ from urllib.parse import urlsplit
 
 
 SCHEMA_VERSION = 1
-EXPECTED_ASR_MODEL_COUNT = 14
+EXPECTED_ASR_MODEL_COUNT = 15
 EXPECTED_SPEAKER_MODEL_COUNT = 1
 EXPECTED_TRANSLATION_MODEL_COUNT = 1
 EXPECTED_TRANSLATION_SOURCE_MEMBER_COUNT = 13
+TRANSLATION_PLATFORMS = ("win32-x64", "darwin-arm64")
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 
 _ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
@@ -298,8 +299,8 @@ def _parse_translation_model(value: Any, index: int) -> TranslationModelSpec:
         for platform_index, item in enumerate(platforms_value)
     )
     _reject_casefold_duplicates(platforms, f"{context}.platforms")
-    if platforms != ("win32-x64",):
-        raise ManifestError(f"{context}.platforms must contain only win32-x64")
+    if platforms != TRANSLATION_PLATFORMS:
+        raise ManifestError(f"{context}.platforms must contain win32-x64 and darwin-arm64 in order")
 
     upstream_value = _record(
         record["upstream"], {"repository", "revision", "license"}, f"{context}.upstream"

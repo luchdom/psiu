@@ -109,6 +109,43 @@ class TranscriptionEngine(Protocol):
     def close(self) -> None: ...
 
 
+class LocalTranscriptionEngine:
+    """Keep the session protocol while selecting the model's local runtime."""
+
+    def __init__(self) -> None:
+        self._engine: TranscriptionEngine | None = None
+        self._native = False
+        self._progress_sink: ProgressSink | None = None
+
+    def set_progress_sink(self, progress_sink: ProgressSink | None) -> None:
+        self._progress_sink = progress_sink
+        if self._engine is not None:
+            self._engine.set_progress_sink(progress_sink)
+
+    def configure(self, settings: EngineSettings) -> None:
+        from .parakeet import PARAKEET_MODEL_ID, ParakeetEngine
+
+        native = settings.model == PARAKEET_MODEL_ID
+        if self._engine is None or native != self._native:
+            self.close()
+            self._engine = ParakeetEngine(self._progress_sink) if native else FasterWhisperEngine(self._progress_sink)
+            self._native = native
+        self._engine.configure(settings)
+
+    def prepare(self) -> None:
+        assert self._engine is not None
+        self._engine.prepare()
+
+    def transcribe(self, job: InferenceJob, language: str | None) -> TranscriptionResult:
+        assert self._engine is not None
+        return self._engine.transcribe(job, language)
+
+    def close(self) -> None:
+        if self._engine is not None:
+            self._engine.close()
+            self._engine = None
+
+
 class FasterWhisperEngine:
     """Lazy, entirely local inference once faster-whisper model files exist."""
 
@@ -137,6 +174,8 @@ class FasterWhisperEngine:
         identity = _load_identity(self.settings)
         manifest = self._manifest_provider()
         spec = manifest.asr_model(self.settings.model)
+        if spec.id == "parakeet-ultra":
+            raise ValueError("Parakeet Ultra needs the native runtime. Use --engine local.")
         model_root = _model_root(self.settings)
         target = model_root / f"{spec.id}-{spec.revision}"
         # Imports stay here so protocol parsing and tests do not import heavy ASR

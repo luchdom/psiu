@@ -67,10 +67,29 @@ test("translation capability is closed to exact manifest platform and architectu
   const mac = createModelCatalogFromJson(manifestSource, { platform: "darwin", arch: "arm64" });
   assert.equal(windows.getRendererDto().translation.available, true);
   assert.equal(windows.isTranslationAvailable("en_to_pt_br"), true);
-  assert.equal(mac.getRendererDto().translation.available, false);
-  assert.equal(mac.isTranslationAvailable("en_to_pt_br"), false);
+  assert.equal(mac.getRendererDto().translation.available, true);
+  assert.equal(mac.isTranslationAvailable("en_to_pt_br"), true);
   assert.equal(mac.isTranslationAvailable("off"), true);
   assert.equal(mac.isTranslationAvailable("cloud"), false);
+  for (const [platform, arch] of [["darwin", "x64"], ["win32", "arm64"], ["linux", "arm64"]]) {
+    const unsupported = createModelCatalogFromJson(manifestSource, { platform, arch });
+    assert.equal(unsupported.isTranslationAvailable("en_to_pt_br"), false);
+    assert.equal(unsupported.isTranslationAvailable("off"), true);
+  }
+});
+
+test("Parakeet is selectable only on Apple Silicon and exposes no model internals", () => {
+  const mac = createModelCatalogFromJson(manifestSource, { platform: "darwin", arch: "arm64" });
+  assert.equal(mac.hasModel("parakeet-ultra"), true);
+  assert.equal(mac.getRendererDto().models.length, 15);
+  assert.equal(mac.getModel("parakeet-ultra").languageMode, "multilingual");
+  assert.equal(mac.getModel("parakeet-ultra").downloadBytes, 632_314_500);
+  for (const [platform, arch] of [["win32", "x64"], ["darwin", "x64"], ["linux", "arm64"]]) {
+    const catalog = createModelCatalogFromJson(manifestSource, { platform, arch });
+    assert.equal(catalog.hasModel("parakeet-ultra"), false);
+    assert.equal(catalog.getRendererDto().models.length, 14);
+  }
+  assert.equal(JSON.stringify(mac.getRendererDto()).includes("mlmodelc"), false);
 });
 
 test("closed schema rejects unknown and missing fields anywhere", () => {
@@ -143,7 +162,9 @@ test("malformed commits, hashes, sizes, paths, and remote URLs fail closed", () 
 test("translation trust fields mirror the fixed Python manifest contract", () => {
   const mutations = [
     (value) => { value.translation_models[0].platforms = ["darwin-arm64"]; },
-    (value) => { value.translation_models[0].platforms = ["win32-x64", "darwin-arm64"]; },
+    (value) => { value.translation_models[0].platforms = ["win32-x64"]; },
+    (value) => { value.translation_models[0].platforms = ["win32-x64", "darwin-x64"]; },
+    (value) => { value.translation_models[0].platforms = ["darwin-arm64", "win32-x64"]; },
     (value) => {
       value.translation_models[0].source.url =
         "https://example.com/Tatoeba-MT-models/eng-por/model.zip";

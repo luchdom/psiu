@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -103,6 +103,7 @@ for (const packageName of metadataPackages) {
 }
 pyinstallerArguments.push(path.join(backendRoot, "packaging", "sidecar_entry.py"));
 runPython(python, pyinstallerArguments);
+run(process.execPath, [path.join(scriptDirectory, "build-parakeet.mjs")]);
 
 if (!existsSync(executablePath)) fail("PyInstaller did not produce the expected sidecar executable.");
 const probe = run(executablePath, ["--setup-probe"], { capture: true, timeout: 60_000 });
@@ -163,7 +164,8 @@ const runtimeInventory = {
       version: version.version,
       evidencePath: embeddedPythonEvidence
     },
-    pythonPackages: inspectedPackages.runtimePackages
+    pythonPackages: inspectedPackages.runtimePackages,
+    nativeLibraries: nativeRuntimeLibraries()
   },
   buildEnvironment: {
     tools: inspectedPackages.buildEnvironmentTools,
@@ -230,6 +232,24 @@ function resolvePython() {
     }
   }
   fail("A CPython 3.12 build environment is required. Run the source bootstrap first.");
+}
+
+function nativeRuntimeLibraries() {
+  if (process.platform !== "darwin" || process.arch !== "arm64") return [];
+  const resolved = JSON.parse(readFileSync(
+    path.join(repositoryRoot, "native", "fluidaudio-helper", "Package.resolved"), "utf8"
+  ));
+  const pin = resolved.pins.find(({ identity }) => identity === "fluidaudio");
+  if (!pin?.state?.version || !/^[a-f0-9]{40}$/u.test(pin.state.revision)) {
+    fail("The native FluidAudio dependency is not pinned.");
+  }
+  return [{
+    name: "FluidAudio",
+    version: pin.state.version,
+    revision: pin.state.revision,
+    license: "Apache-2.0",
+    evidencePath: "meeting-transcriber-parakeet"
+  }];
 }
 
 function readPythonVersion(python) {

@@ -10,7 +10,7 @@ import json
 import sys
 from typing import TextIO
 
-from .engine import FakeTranscriptionEngine, FasterWhisperEngine
+from .engine import FakeTranscriptionEngine, FasterWhisperEngine, LocalTranscriptionEngine
 from .service import JsonlApplication
 
 
@@ -32,8 +32,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Local meeting transcription JSONL sidecar")
     parser.add_argument(
         "--engine",
-        choices=("faster-whisper", "fake"),
-        default="faster-whisper",
+        choices=("local", "faster-whisper", "fake"),
+        default="local",
         help="Use 'fake' only for deterministic UI smoke testing",
     )
     parser.add_argument(
@@ -87,7 +87,11 @@ def main(argv: list[str] | None = None) -> int:
             flush=True,
         )
         return 0
-    engine = FakeTranscriptionEngine() if args.engine == "fake" else FasterWhisperEngine()
+    engine = {
+        "local": LocalTranscriptionEngine,
+        "faster-whisper": FasterWhisperEngine,
+        "fake": FakeTranscriptionEngine,
+    }[args.engine]()
     JsonlApplication(engine).run(sys.stdin, sys.stdout)
     return 0
 

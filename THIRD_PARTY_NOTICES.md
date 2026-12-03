@@ -1,6 +1,6 @@
 # Third-party notices
 
-Meeting Transcriber uses open-source runtime libraries listed in `package.json` and `backend/pyproject.toml`. Their package distributions include their respective license metadata. Standalone distributions also include a CycloneDX `SBOM.cdx.json` generated from the runtime packages observed in that platform's PyInstaller analysis.
+psiu uses open-source runtime libraries listed in `package.json` and `backend/pyproject.toml`. Their package distributions include their respective license metadata. Standalone distributions also include a CycloneDX `SBOM.cdx.json` generated from the runtime packages observed in that platform's PyInstaller analysis.
 
 The repository bundles a schema-v1 integrity manifest, not model artifacts. ASR, speaker, and translation source artifacts are downloaded on demand from the sources below only when the user starts a feature that needs them. Standalone installers do not redistribute those models.
 
@@ -11,13 +11,20 @@ Platform distributions bundle these major runtime families. The SBOM explicitly 
 - CPython 3.12.x — Python Software Foundation License Version 2.
 - PyInstaller bootloader — GNU General Public License Version 2 or later with the PyInstaller bootloader exception, which permits distribution with the bundled application.
 - Electron — MIT License; its embedded Chromium and Node.js distributions carry their upstream BSD-style and MIT notices.
-- OpenAI Codex CLI `0.144.5` — Apache License 2.0. Meeting Transcriber bundles the platform executable to provide managed ChatGPT sign-in and ephemeral assistance through Codex App Server.
+- OpenAI Codex CLI `0.144.5` — Apache License 2.0. psiu bundles the platform executable to provide managed ChatGPT sign-in and ephemeral assistance through Codex App Server.
 - Faster-Whisper and CTranslate2 — MIT License.
+- FluidAudio `0.18.3` — Apache License 2.0, statically linked into the Apple Silicon Parakeet helper. Its upstream license is included as `sidecar/FluidAudio-LICENSE.txt`; the exact source revision is recorded in the Swift lockfile and runtime SBOM.
 - Hugging Face Hub, SentencePiece, Sherpa-ONNX, FlatBuffers, and Tokenizers — Apache License 2.0.
 - ONNX Runtime — MIT License.
 - NumPy and PyAV — BSD 3-Clause licenses.
 
 The installed runtime contains no package manager and never modifies system Python. Model licenses and attribution remain separate below because model files are provisioned only after an explicit feature start.
+
+## Parakeet Ultra ASR artifacts
+
+Apple Silicon builds offer [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra), a post-training of NVIDIA Parakeet v3, through [FluidInference's Core ML conversion](https://huggingface.co/FluidInference/parakeet-ultra-coreml) at revision `95eaa59a39d4394f047a4dc5cce480388a60d1b6`. The weights are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), separately from the SDK's Apache 2.0 license. Attribution: NVIDIA (Parakeet v3), Moondream (Parakeet Ultra), and Fluid Inference (Core ML conversion). This application imports or downloads the original converted artifacts without modifying their weights.
+
+The manifest pins exact sizes and SHA-256 digests for all 20 runtime files, totaling 632,314,500 bytes. Models remain outside the installer. An existing Coucou download is accepted only after the same integrity verification and is copied into app-owned storage; Coucou code is not linked or redistributed.
 
 ## Faster-Whisper ASR artifacts
 
@@ -60,7 +67,7 @@ The application verifies the expected file size and SHA-256 digest before every 
 
 ## English-to-Brazilian-Portuguese translation model
 
-When local translation is enabled on supported Windows x64 systems, the application downloads the original Marian archive below and converts it locally to CTranslate2 INT8. Neither the source archive nor the converted model is bundled in this repository.
+When local translation is enabled on supported Windows x64 and macOS Apple Silicon systems, the application downloads the original Marian archive below and converts it locally to CTranslate2 INT8. Neither the source archive nor the converted model is bundled in this repository.
 
 - Upstream model: [`Helsinki-NLP/opus-mt-tc-big-en-pt`](https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-en-pt)
 - Upstream revision: `9f2863d807ecf91a374bdbecb8d01e402e90622e`
@@ -71,7 +78,7 @@ When local translation is enabled on supported Windows x64 systems, the applicat
 - Model license: CC BY 4.0
 - Brazilian-Portuguese target label: `>>pob<<`
 
-The application verifies the source archive and every expected archive member before conversion. The conversion output also has an exact Windows x64 size/hash manifest. The local output retains the supplied `README.md` and `LICENSE` files so attribution remains available with the adapted model.
+The application verifies the source archive and every expected archive member before conversion. The conversion output also has an exact size/hash manifest shared by Windows x64 and macOS Apple Silicon. Converter-generated JSON line endings are canonicalized to the pinned Windows bytes before verification; binary model hashes are unchanged. The local output retains the supplied `README.md` and `LICENSE` files so attribution remains available with the adapted model.
 
 ## Model runtime and tokenizer
 

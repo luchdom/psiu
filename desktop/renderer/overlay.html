@@ -7,19 +7,20 @@
       content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Meeting Transcriber companion</title>
+    <title>psiu companion</title>
+    <link rel="stylesheet" href="./theme.css" />
     <link rel="stylesheet" href="./overlay.css" />
   </head>
   <body>
-    <main class="companion" aria-label="Meeting Transcriber companion">
+    <main class="companion" aria-label="psiu companion">
       <header class="titlebar">
         <div class="brand">
-          <img class="brand-mark" src="../build/icon.png" width="22" height="22" alt="">
-          <span>Meeting Transcriber</span>
+          <img class="brand-mark" src="./assets/mark.svg" width="22" height="22" alt="">
+          <span>psiu</span>
         </div>
         <div class="window-controls no-drag">
-          <button id="open-workspace" class="icon-button" type="button" aria-label="Show Meeting Transcriber" title="Show workspace">↗</button>
-          <button id="hide-overlay" class="icon-button" type="button" aria-label="Hide companion" title="Hide companion">—</button>
+          <button id="open-workspace" class="titlebar-button" type="button" aria-label="Show workspace" title="Show workspace"><span data-icon="corner"></span> Workspace</button>
+          <button id="hide-overlay" class="titlebar-button" type="button" aria-label="Hide companion" title="Hide companion"><span data-icon="close"></span></button>
         </div>
       </header>
 
@@ -39,7 +40,7 @@
             <h1 id="transcript-title">Live transcript</h1>
             <span class="eyebrow">Finalized only</span>
           </div>
-          <div id="segments" class="segments" aria-live="polite" aria-atomic="false">
+          <div id="segments" class="segments" role="region" aria-label="Finalized speech" aria-live="polite" aria-atomic="false" tabindex="0">
             <p class="empty-state">Finalized speech will appear here while recording.</p>
           </div>
         </section>
@@ -49,13 +50,13 @@
             <h2 id="copilot-title">Copilot</h2>
             <span id="provider-state" class="provider-state">Local transcript only</span>
           </div>
-          <div id="suggestion" class="suggestion" aria-live="polite">
-            <p class="empty-state">Suggestions you explicitly request in the workspace will appear here.</p>
+          <div class="copilot-scroll" role="region" aria-label="Copilot details" tabindex="0">
+            <div id="suggestion" class="suggestion" aria-live="polite" hidden></div>
+            <p id="provider-disclosure" class="provider-disclosure">
+              ChatGPT assistance uses meeting data only after explicit approval for the current meeting.
+            </p>
           </div>
-          <p id="provider-disclosure" class="provider-disclosure">
-            ChatGPT assistance uses meeting data only after explicit approval for the current meeting.
-          </p>
-          <button id="focus-copilot" class="primary-button no-drag" type="button">Open Copilot</button>
+          <button id="focus-copilot" class="primary-button no-drag" type="button"><span data-icon="copilot"></span> Open Copilot</button>
         </section>
       </div>
 
@@ -64,6 +65,7 @@
         <span>Never starts recording</span>
       </footer>
     </main>
+    <script type="module" src="./assets/init-icons.js"></script>
     <script type="module" src="./overlay.js"></script>
   </body>
 </html>
