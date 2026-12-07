@@ -51,11 +51,13 @@ const probe = spawnSync(expected[0], ["--setup-probe"], {
 if (probe.status !== 0 || !probe.stdout.includes("__MEETING_TRANSCRIBER_SETUP_V1__")) {
   throw new Error("The standalone runtime probe failed.");
 }
-if (process.argv.includes("--packaged")) verifyPackagedResources();
+const packagedIndex = process.argv.indexOf("--packaged", 2);
+if (packagedIndex !== -1) {
+  verifyPackagedResources(path.resolve(repositoryRoot, process.argv[packagedIndex + 1] ?? "dist"));
+}
 process.stdout.write("Standalone transcription and pinned ChatGPT runtimes, SBOM, and notices verified.\n");
 
-function verifyPackagedResources() {
-  const distributionRoot = path.join(repositoryRoot, "dist");
+function verifyPackagedResources(distributionRoot) {
   if (!existsSync(distributionRoot)) throw new Error("The packaged app output is missing.");
   const packageMetadata = JSON.parse(
     readFileSync(path.join(repositoryRoot, "package.json"), "utf8")

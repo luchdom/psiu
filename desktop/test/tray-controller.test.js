@@ -11,6 +11,7 @@ import {
 class FakeTray {
   constructor(image) {
     this.image = image;
+    this.title = "";
     this.handlers = new Map();
     this.destroyed = false;
   }
@@ -53,7 +54,7 @@ test("every tray state has a deterministic, non-identical symbolic image", () =>
   for (const image of images) assert.match(image, /^data:image\/png;base64,/);
 });
 
-test("tray actions never start capture and recording keeps a timer and Stop action", () => {
+test("the macOS tray icon and tooltip stay static while the menu shows status", () => {
   let clock = 10_000;
   let tick = null;
   let cleared = false;
@@ -95,42 +96,39 @@ test("tray actions never start capture and recording keeps a timer and Stop acti
       cleared = true;
     }
   });
-  // Start is presentation-only: the callback can show and focus the window,
-  // but this controller has no capture-start callback.
-  const idleMenu = buildMenuTemplate({
-    state: "idle",
-    statusLabel: "Ready to start",
-    showWindow: (options) => shown.push(options),
-    requestStop: () => { stops += 1; },
-    requestQuit: () => { quits += 1; }
-  });
-  idleMenu.find(({ label }) => label === "Start transcription…").click();
+  const idleImage = trayInstance.image;
+  assert.equal(idleImage.url, createTrayIconDataUrl("idle"));
+  assert.equal(idleImage.template, true);
+
+  function assertStaticTrayItem() {
+    assert.equal(trayInstance.image, idleImage);
+    assert.equal(trayInstance.title, "");
+    assert.equal(trayInstance.toolTip, "psiu");
+  }
+
+  assertStaticTrayItem();
+  trayInstance.menu.find(({ label }) => label === "Start transcription…").click();
   assert.deepEqual(shown, [{ focusStart: true }]);
 
   controller.setState("preparing");
+  assertStaticTrayItem();
   assert.ok(trayInstance.menu.find(({ label }) => label === "Cancel preparation"));
   controller.setState("transcribing");
+  assertStaticTrayItem();
+  assert.equal(trayInstance.menu[0].label, "Recording 00:00:00");
   clock += 65_000;
   tick();
   assert.equal(controller.state, "transcribing");
-  assert.equal(trayInstance.toolTip, "psiu — Recording 00:01:05");
-  assert.equal(trayInstance.title, " REC 00:01:05");
-  assert.ok(trayInstance.menu.find(({ label }) => label === "Stop transcription"));
-
-  // Read through the FakeTray instance retained by the constructor wrapper.
-  // Menu behavior is independently deterministic for native Electron.
-  const activeMenu = buildMenuTemplate({
-    state: "transcribing",
-    statusLabel: "Recording 00:01:05",
-    showWindow: () => {},
-    requestStop: () => { stops += 1; },
-    requestQuit: () => { quits += 1; }
-  });
-  activeMenu.find(({ label }) => label === "Stop transcription").click();
+  assertStaticTrayItem();
+  assert.deepEqual(trayInstance.menu[0], { label: "Recording 00:01:05", enabled: false });
+  trayInstance.menu.find(({ label }) => label === "Stop transcription").click();
   assert.equal(stops, 1);
 
   controller.setState("stopped");
+  assertStaticTrayItem();
   assert.equal(cleared, true);
+  controller.setState("error");
+  assertStaticTrayItem();
   controller.destroy();
   assert.equal(trayInstance.destroyed, true);
   assert.throws(() => controller.setState("unknown"), /Unsupported tray state/);

@@ -49,7 +49,9 @@ export function createTrayController({
   let transcribingStartedAt = null;
   let elapsedTimer = null;
   let destroyed = false;
+  const isMac = platform === "darwin";
   const tray = new Tray(createStateImage(nativeImage, state, platform));
+  if (isMac) tray.setToolTip("psiu");
 
   tray.on("click", () => showWindow({ focusStart: false }));
   tray.on("double-click", () => showWindow({ focusStart: false }));
@@ -79,10 +81,9 @@ export function createTrayController({
       : null;
     const statusLabel = elapsed ? `${presentation.label} ${elapsed}` : presentation.label;
 
-    tray.setImage(createStateImage(nativeImage, state, platform));
-    tray.setToolTip(`psiu — ${statusLabel}`);
-    if (platform === "darwin" && typeof tray.setTitle === "function") {
-      tray.setTitle(elapsed ? ` REC ${elapsed}` : "");
+    if (!isMac) {
+      tray.setImage(createStateImage(nativeImage, state, platform));
+      tray.setToolTip(`psiu — ${statusLabel}`);
     }
     tray.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate({
       state,

@@ -191,7 +191,7 @@ This boundary lets a future engine use a native streaming recognizer, local WebS
 
 ## Privacy and safety invariants
 
-- Capture is explicit and visibly indicated. Hiding the window is opt in; the native tray keeps a distinct recording symbol, elapsed timer, and stop action until capture actually stops.
+- Capture is explicit and the workspace shows its state. Hiding the window is opt in. The macOS menu-bar item uses a fixed icon and app-name tooltip. The native menu shows recording status, elapsed time, and Stop until capture stops.
 - Every Start requires a fresh recording-permission confirmation. That confirmation is separate from the meeting-scoped disclosure and explicit Send required for each ChatGPT projection.
 - Tray **Start transcription…** only reveals and focuses the visible Start control. Login-item and `--hidden` launches never start capture.
 - Audio is memory-only and is never sent to a transcription API.

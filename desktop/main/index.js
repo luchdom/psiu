@@ -826,9 +826,12 @@ function configureMediaCapture() {
 }
 
 function registerIpc() {
-  // A locally rebuilt Mac app can have a new signing identity at the same version.
-  const buildStamp = app.isPackaged ? statSync(app.getAppPath(), { throwIfNoEntry: false })?.mtimeMs : "development";
-  const permissionScope = [process.platform, process.getSystemVersion(), app.getVersion(), buildStamp].join("/");
+  // The Mac check records an earlier success. Native capture still checks current access.
+  let permissionScope = `${process.platform}/${process.getSystemVersion()}`;
+  if (process.platform !== "darwin") {
+    const buildStamp = app.isPackaged ? statSync(app.getAppPath(), { throwIfNoEntry: false })?.mtimeMs : "development";
+    permissionScope += `/${app.getVersion()}/${buildStamp}`;
+  }
   ipcMain.handle("meeting:audio-permissions", (event, ...args) => {
     if (!isTrustedIpcEvent(event) || args.length) return unauthorizedResult();
     return { ok: true, microphone: microphoneAccessStatus(process.platform, systemPreferences), scope: permissionScope };

@@ -2,7 +2,7 @@
 
 This Electron client transcribes meeting audio, the microphone, or both after the user confirms **Start transcription**. It streams separate 16 kHz PCM tracks to the Python sidecar and shows provisional and finalized transcript segments. **Review permissions** can briefly open an input to verify access before a meeting.
 
-Capture is intentionally overt. A native tray can hide the window, but it always retains a symbolic recording indicator, elapsed-time status, and Stop action while capture is active. Assistance is a separate explicit action; there is no hidden recording, automatic person naming, or audio archive.
+The workspace shows when recording is active. The native tray menu shows recording status, elapsed time, and Stop even when the workspace is hidden. Assistance requires a separate explicit action. The app uses anonymous speaker labels and processes audio without saving it.
 
 Current source release: **v0.11.0**.
 
@@ -51,7 +51,7 @@ Parakeet recognizes English and Portuguese automatically. The language selector 
 
 ## Window, tray, and startup behavior
 
-psiu creates one native notification-area icon on Windows and one menu-bar icon on macOS. The icon and its text distinguish **Ready to start**, **Preparing local model — not recording**, **Recording** with elapsed time, **Needs attention**, and **Stopped — recording stopped**. During capture, **Stop transcription** remains in the native menu until the renderer confirms that capture has stopped.
+The macOS menu bar displays the same psiu icon and tooltip in every state. On Windows, the notification-area icon and tooltip show the current state. On both platforms, the native menu distinguishes **Ready to start**, **Preparing local model — not recording**, **Recording** with elapsed time, **Needs attention**, and **Stopped — recording stopped**. **Stop transcription** stays available in the menu until the renderer confirms that capture has stopped.
 
 **Start transcription…** in the native menu only shows the window and focuses its visible Start control; it never begins capture. Tray activation shows the window. **Quit psiu** always runs the same bounded capture, finalization, sidecar-shutdown, and window-release lifecycle as a normal quit.
 
@@ -258,6 +258,7 @@ Open **Settings** to choose a default transcript folder. The native directory pi
 - With both sources selected, the microphone explicitly requests and verifies all-system echo cancellation. This reduces external-app playback leaking through the speakers into the **You** track. If unsupported, the microphone status advises headphones; permission/device failures are still surfaced. Microphone-only capture uses ordinary echo cancellation. For videos without your own commentary, leave **Your microphone** off.
 - Choose **Review permissions** before the first meeting. **Allow microphone** requests native Microphone access. **Check access** briefly opens the selected sound output and discards the audio. A checkmark appears when audio reaches psiu. After a denial, **Open Settings** takes you to the relevant privacy pane. For meeting audio, enable psiu under **System Audio Recording Only** in **Screen & System Audio Recording**. Return to psiu to verify access. If macOS asks you to quit and reopen psiu, do so.
 - Packaging includes `NSMicrophoneUsageDescription` and `NSAudioCaptureUsageDescription` usage strings.
+- On the same macOS version, psiu shows a successful system-audio check as **Previously checked** after an app update. A failed access attempt clears that saved result. The next meeting still needs the normal Start confirmation and audio access.
 - On October 22, 2026, the installed modified v0.11.0 app on macOS 26.5 / Apple M5 Pro completed a 30-second system-only test after native approval and a full quit/reopen. Synthetic English played through `afplay` appeared as English and Portuguese in the same **Meeting audio** row, with **Your microphone** disabled, and capture stopped cleanly. A subsequent 42-second run showed both sources **Capturing**, produced the bilingual system-audio output, and stopped cleanly with both sources **Ready to start**. **Save copy…** exported both complete texts through the native dialog as Markdown, English first and Portuguese below. Spoken microphone transcription, meeting-client coverage, autosave, and a one-hour session remain separate checks.
 - See the current hardware observations and remaining release gates in [PLATFORM-COMPATIBILITY.md](../docs/PLATFORM-COMPATIBILITY.md#mac-meeting-setup). A successful local developer build does not establish signing, notarization, or clean-machine installer behavior.
 

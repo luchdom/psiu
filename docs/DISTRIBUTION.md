@@ -26,6 +26,27 @@ The native build cannot be cross-compiled. Windows x64 and macOS ARM must each b
 
 The packaging-time inventory is derived only after the sidecar passes its component probe and JSONL shutdown smoke. It separates Python distributions observed in PyInstaller's analysis records from build-environment tooling and records the embedded CPython library as direct file evidence. The SBOM consumes the observed runtime list, records Codex as a required exact application component, and records tools such as PyInstaller under CycloneDX build metadata. Transitive Python versions remain platform-resolved build inputs; neither file claims that they form an immutable cross-platform dependency lock.
 
+## Local macOS updates
+
+For the local Apple Silicon build, use an **Apple Development** or **Developer ID
+Application** certificate with its private key in the Keychain. In **Xcode →
+Settings → Apple Accounts**, sign in, select your team, and use **Manage
+Certificates** to create an Apple Development certificate if needed. Keep the
+same signing identity for future updates.
+
+If Xcode disables manual certificate creation for your Personal Team, build a
+local macOS target with automatic signing to create the certificate.
+
+Run `pnpm run prepare:distribution` before the first build and after changes to
+the bundled runtimes. Quit psiu, then run `node --run update:mac`. It builds and
+verifies the signed app before replacing `dist/menu-bar-update/mac-arm64/psiu.app`
+and keeps the previous copy for rollback. If the Keychain has more than one
+eligible identity, set `PSIU_MAC_SIGNING_IDENTITY` to the fingerprint of the
+psiu signer listed by `security find-identity -v -p codesigning`.
+
+Open the updated app from that same path. macOS may ask for audio access again
+the first time you move from an ad hoc build to an Apple-signed build.
+
 ## Signed release boundary
 
 `pnpm run dist:signed` runs a platform-specific credential preflight before building, uses `electron-builder.release.cjs` with `forceCodeSigning: true`, and verifies every resulting signature plus macOS notarization after packaging. It fails instead of silently producing an unsigned or unstapled release. The preflight reads only credential names relevant to the host OS and never prints credential values.

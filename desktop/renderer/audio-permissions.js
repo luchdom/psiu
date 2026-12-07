@@ -68,14 +68,30 @@ export function createAudioPermissions({ bridge, selection, isBusy, onChange, ch
 
   function changed() { render(); onChange(); }
 
-  // System audio has no passive Electron permission query. Only remember a
-  // successful check for this build and distinguish it from a live verification.
+  // System audio has no passive Electron permission query. Save check history
+  // separately from the live capture result.
   function rememberSystem(value) {
     if (!cacheKey) return;
     try {
-      if (value) localStorage.setItem(cacheKey, "verified");
-      else localStorage.removeItem(cacheKey);
+      localStorage.setItem(cacheKey, value ? "verified" : "unchecked");
     } catch { /* A session can still verify access without persistent storage. */ }
+  }
+
+  function restoreSystemCheck() {
+    const saved = localStorage.getItem(cacheKey);
+    if (saved !== null) return saved === "verified";
+    if (!cacheKey.startsWith("psiu.audio-access.1/darwin/")) return false;
+
+    // Earlier Mac builds appended a version and build timestamp to the scope.
+    const legacyPrefix = `${cacheKey}/`;
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (key?.startsWith(legacyPrefix) && localStorage.getItem(key) === "verified") {
+        rememberSystem(true);
+        return true;
+      }
+    }
+    return false;
   }
 
   async function refresh() {
@@ -87,7 +103,7 @@ export function createAudioPermissions({ bridge, selection, isBusy, onChange, ch
     if (!cacheKey && result?.scope) {
       cacheKey = `psiu.audio-access.1/${result.scope}`;
       try {
-        if (checked.system === "unchecked" && localStorage.getItem(cacheKey) === "verified") {
+        if (checked.system === "unchecked" && restoreSystemCheck()) {
           checked.system = "previous";
           restored = true;
         }
