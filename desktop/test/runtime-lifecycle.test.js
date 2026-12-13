@@ -225,9 +225,13 @@ test("unsafe cleanup is fail-soft and always attempts transient-state clearing",
 test("Electron main wires power and renderer failures through the incomplete-stop boundary", async () => {
   const main = await readFile(new URL("../main/index.js", import.meta.url), "utf8");
   assert.match(main, /runtimeLifecycle\.bindPowerMonitor\(powerMonitor\)/);
-  assert.match(main, /runtimeLifecycle\.bindMainWindow\(createdWindow\)/);
   assert.match(main, /BrowserWindow: RuntimeAwareOverlayWindow/);
-  assert.match(main, /runtimeLifecycle\.bindOverlayWindow\(window\)/);
+  const workspaceWindow = sliceBetween(main, "function RuntimeAwareOverlayWindow", "function createShortcutBoundary");
+  assert.match(workspaceWindow, /mainWindow = window;\s*runtimeLifecycle\.bindMainWindow\(window\)/);
+  assert.match(workspaceWindow, /did-start-navigation[^]*?runtimeLifecycle\.handleUnsafeInterruption\(RUNTIME_INTERRUPTION_REASONS\.mainNavigated\)/);
+  assert.match(workspaceWindow, /window\.on\("closed"[^]*?runtimeLifecycle\.handleUnsafeInterruption\(RUNTIME_INTERRUPTION_REASONS\.mainProcessGone\)/);
+  const settingsWindow = sliceBetween(main, "function createSettingsWindow", "function showSettingsWindow");
+  assert.doesNotMatch(settingsWindow, /bindMainWindow|handleUnsafeInterruption/);
   assert.match(main, /runtimeLifecycle\.destroy\(\)/);
 
   const stop = sliceBetween(

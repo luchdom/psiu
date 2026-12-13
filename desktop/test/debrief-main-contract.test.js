@@ -27,7 +27,7 @@ test("main starts fresh debrief context only after the backend owns a session", 
 
 test("accepted finals and revisions enter debrief context before any overlay or renderer relay", async () => {
   const main = await readMain();
-  const events = sliceBetween(main, 'backend.on("event"', "function createWindow");
+  const events = sliceBetween(main, 'backend.on("event"', "function createSettingsWindow");
   const ingest = events.indexOf("ingestLocalDebriefEvent(event)");
 
   assert.equal(ingest >= 0, true);
@@ -51,7 +51,7 @@ test("accepted finals and revisions enter debrief context before any overlay or 
 
 test("main finalizes complete and incomplete meetings idempotently without clearing retained context", async () => {
   const main = await readMain();
-  const events = sliceBetween(main, 'backend.on("event"', "function createWindow");
+  const events = sliceBetween(main, 'backend.on("event"', "function createSettingsWindow");
   const stop = sliceBetween(
     main,
     'ipcMain.handle("meeting:stop"',

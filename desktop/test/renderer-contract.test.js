@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 
 test("the hidden attribute always removes reconciled empty-state content", async () => {
   const styles = await readFile(new URL("../renderer/styles.css", import.meta.url), "utf8");
@@ -159,9 +160,9 @@ test("ChatGPT assistance is overt, lazy, managed, and renderer-bounded", async (
   assert.match(app, /setAttribute\("role", tone === "error" \? "alert" : "status"\)/);
   assert.match(app, /setAttribute\("aria-live", tone === "error" \? "assertive" : "polite"\)/);
   assert.match(app, /providerDisclosureSummary\.textContent = providerStatus\.disclosure\.summary/);
-  assert.match(policy, /Connecting ChatGPT, choosing a meeting profile, or editing private context sends no meeting content\./);
-  assert.match(policy, /Codex manages ChatGPT sign-in and token refresh outside the renderer/);
-  assert.match(policy, /connected ChatGPT plan instead of a separately billed API key/);
+  assert.match(policy, /Analyze screenshot also sends one image/u);
+  assert.match(html, /id="provider-model"[^>]*>.*Automatic/u);
+  assert.match(app, /persistProviderSettings\(\{\s*providerModel: elements\.providerModel\.value \|\| null/u);
 
   assert.match(main, /resolveCodexExecutable\(\{/);
   assert.match(main, /path\.join\(app\.getPath\("userData"\), "chatgpt-codex"\)/);
@@ -187,7 +188,7 @@ test("ChatGPT assistance is overt, lazy, managed, and renderer-bounded", async (
   assert.match(appServer, /CODEX_DISABLED_FEATURES\.flatMap\(\(feature\) => \["--disable", feature\]\)/);
 });
 
-test("meeting assistance is overt, question-only, consent-gated, and isolated from the transcript", async () => {
+test("the Copilot composer offers direct per-request actions and keeps Context read-only", async () => {
   const [html, app, styles, main] = await Promise.all([
     readFile(new URL("../renderer/index.html", import.meta.url), "utf8"),
     readFile(new URL("../renderer/app.js", import.meta.url), "utf8"),
@@ -197,14 +198,14 @@ test("meeting assistance is overt, question-only, consent-gated, and isolated fr
 
   assert.equal(html.indexOf('id="transcript-heading"') < html.indexOf('id="assist-heading"'), true);
   assert.match(html, /id="assist-heading">Copilot</);
-  assert.match(html, /Share meeting context with ChatGPT for this meeting\./);
+  assert.match(html, /aria-label="Analyze screenshot with ChatGPT"[^>]*title="Send one image/u);
   assert.match(html, /id="assist-question"[^>]*maxlength="1000"/s);
-  assert.match(html, /id="assist-consent" type="checkbox"/);
+  assert.doesNotMatch(html, /id="(?:assist-consent|screenshot-consent)"/u);
   assert.match(html, />Send to ChatGPT</);
-  assert.match(html, /<dialog id="assist-context-dialog"[^>]*aria-labelledby="assist-context-dialog-title"/);
-  assert.match(html, /Review the transcript and private context selected for ChatGPT/);
-  assert.match(html, /Send uses the latest finalized text/);
-  assert.match(html, />Return to question</);
+  assert.match(html, /id="workspace-panel-context"[^>]*role="region"[^>]*aria-labelledby="workspace-tab-context"/);
+  assert.match(html, /id="inline-context-heading">Finalized transcript</);
+  assert.match(html, /id="assist-context-private-summary"/);
+  assert.match(html, />Analyze screenshot<\/button>/);
   assert.doesNotMatch(html, /assist-(?:objective|private-context|ephemeral-context)/);
 
   const sendAssistFunction = app.slice(
@@ -212,7 +213,7 @@ test("meeting assistance is overt, question-only, consent-gated, and isolated fr
     app.indexOf("function createPendingAssistOutput")
   );
   const useContextFunction = app.slice(
-    app.indexOf("function useReviewedAssistContext"),
+    app.indexOf("async function openAssistContextReview"),
     app.indexOf("async function getExactAssistContext")
   );
   const handleAssistFunction = app.slice(
@@ -231,21 +232,19 @@ test("meeting assistance is overt, question-only, consent-gated, and isolated fr
     main.indexOf("async function getRendererAssistStatus"),
     main.indexOf("function buildAssistContextSummary")
   );
-  assert.match(app, /bridge\.requestAssist\(\{ question \}\)/);
-  assert.match(app, /elements\.assistSend\.hidden = Boolean\(assistOutput\)/);
-  assert.match(sendAssistFunction, /if \(!question \|\| assistRequestPromise \|\| assistOutput\) return/);
-  assert.match(app, /&& !assistOutput\s*\n\s*\);/);
+  assert.match(app, /bridge\.requestAssist\(\{ question \}, cancelGeneration\)/);
+  assert.doesNotMatch(app, /elements\.assistSend\.hidden = Boolean\(assistOutput\)/);
+  assert.match(sendAssistFunction, /if \(!question \|\| assistRequestPromise\) return/);
   assert.doesNotMatch(app, /bridge\.requestAssist\(\{[^}]*objective|bridge\.requestAssist\(\{[^}]*ephemeralContext/s);
-  assert.match(app, /bridge\.setAssistConsent\(desired\)/);
   assert.doesNotMatch(app, /grantAssistConsent|setAssistConsent\(\{/);
   assert.match(app, /bridge\.getAssistContext\(\)/);
   assert.match(sendAssistFunction, /const context = await getExactAssistContext\(\)/);
-  const refreshStatus = sendAssistFunction.indexOf("await refreshAssistStatus({ fresh: true })");
+  const refreshStatus = sendAssistFunction.indexOf("await Promise.all([refreshAssistStatus({ fresh: true }), screenshot ? audioPermissions.refresh() : null])");
   const cancelAfterStatus = sendAssistFunction.indexOf("attempt.throwIfCanceledBeforeDispatch()", refreshStatus);
   const exactContext = sendAssistFunction.indexOf("await getExactAssistContext()", cancelAfterStatus);
   const cancelAfterContext = sendAssistFunction.indexOf("attempt.throwIfCanceledBeforeDispatch()", exactContext);
   const dispatch = sendAssistFunction.indexOf("attempt.markDispatched()", cancelAfterContext);
-  const request = sendAssistFunction.indexOf("bridge.requestAssist({ question })", dispatch);
+  const request = sendAssistFunction.indexOf("bridge.requestAssist({ question }, cancelGeneration)", dispatch);
   const terminalWait = sendAssistFunction.indexOf("await attempt.waitForTerminal()", request);
   assert.equal(
     [refreshStatus, cancelAfterStatus, exactContext, cancelAfterContext, dispatch, request, terminalWait]
@@ -265,9 +264,10 @@ test("meeting assistance is overt, question-only, consent-gated, and isolated fr
   );
   assert.doesNotMatch(sendAssistFunction, /reviewed|cached|assistContextSnapshot/i);
   assert.doesNotMatch(app, /assistReviewedContext|assistContextSnapshot/);
-  assert.match(useContextFunction, /closeAssistContextReview\(\)/);
-  assert.match(useContextFunction, /elements\.assistQuestion\.focus\(\)/);
-  assert.doesNotMatch(useContextFunction, /=\s*context|getExactAssistContext|requestAssist/);
+  assert.match(useContextFunction, /setWorkspaceTab\("context"\);\s*elements\.contextHeading\.focus\(\)/s);
+  assert.match(useContextFunction, /const context = await getExactAssistContext\(\);/);
+  assert.match(useContextFunction, /if \(assistEventGate\.sessionId === sessionId\) renderAssistContextDialog\(context\)/);
+  assert.doesNotMatch(useContextFunction, /requestAssist|requestScreenshotAssist|setAssistConsent/);
   assert.match(app, /formatTimestamp\(segment\.start_ms\).*formatTimestamp\(segment\.end_ms\).*formatAssistSnapshotSpeaker\(segment\)/);
   assert.match(app, /bridge\.onAssistEvent\(handleAssistEvent\)/);
   assert.equal(
@@ -305,7 +305,6 @@ test("meeting assistance is overt, question-only, consent-gated, and isolated fr
   assert.match(assistStatusFunction, /assistStatusGate\.accepts\(identity, result\.assist\?\.sessionId\)[^]*?applyAssistStatus/s);
   assert.match(assistStatusFunction, /scheduleAssistStatusRefresh\(\)[^]*?assistStatusGate\.invalidate\(\)[^]*?setTimeout/s);
   assert.match(app, /function beginAssistMeeting\(sessionId\)[^]*?assistStatusGate\.transition\(sessionId\)[^]*?refreshAssistStatus\(\)/s);
-  assert.match(app, /handleAssistConsentChange\(\)[^]*?const identity = assistStatusGate\.invalidate\(\)[^]*?await bridge\.setAssistConsent\(desired\)[^]*?assistStatusGate\.isCurrent\(identity\)/s);
   assert.match(app, /function beginAssistMeeting\(sessionId\)[^]*?supersedeAssistRequestForMeetingTransition\(\)[^]*?assistStatusGate\.transition\(sessionId\)/s);
   assert.match(app, /function endAssistMeeting\(sessionId\)[^]*?supersedeAssistRequestForMeetingTransition\(\)[^]*?assistStatusGate\.transition\(null\)/s);
   assert.match(sendAssistFunction, /const meetingIdentity = assistStatusGate\.capture\(\)/);
@@ -400,7 +399,7 @@ test("main owns transcript destinations, resets autosave only after backend star
   const stopHandler = main.slice(main.indexOf('ipcMain.handle("meeting:stop"'), main.indexOf('ipcMain.handle("meeting:copy"'));
 
   assert.equal(startHandler.indexOf("await backend.startSession") < startHandler.indexOf("resetCurrentAutoSavePath()"), true);
-  assert.match(main, /showOpenDialog\(mainWindow, \{\s*title: "Choose transcript folder",\s*properties: \["openDirectory", "createDirectory"\]/s);
+  assert.match(main, /const window = event\.sender === settingsWindow\?\.webContents \? settingsWindow : mainWindow;\s*const result = await dialog\.showOpenDialog\(window, \{\s*title: "Choose transcript folder",\s*properties: \["openDirectory", "createDirectory"\]/s);
   assert.match(main, /showSaveDialog\(mainWindow/);
   assert.doesNotMatch(main, /ipcMain\.handle\([^\n]+filePath/);
   assert.match(stopHandler, /catch \(error\) \{\s*\/\/[^\n]*\n[^]*?meetingInProgress = false;[^]*?successfulStop = false;/);
@@ -414,12 +413,12 @@ test("main owns transcript destinations, resets autosave only after backend star
   assert.match(main, /createTrayController\(\{/);
   assert.match(main, /Never advertise Ready during that bootstrap gap\.[^]*?trayController\.setState\("preparing"\)/);
   assert.match(main, /getWindowCloseAction\(\{/);
-  assert.match(main, /function createWindow\(\) \{\s*if \(mainWindow && !mainWindow\.isDestroyed\(\)\) return mainWindow;/);
-  assert.match(main, /function showMainWindow[^]*?if \(!desktopBootstrapReady\) \{\s*queueWindowShow\(\{ focusStart, focusAssist \}\);\s*return;/);
+  assert.match(main, /function createSettingsWindow\(\) \{\s*if \(settingsWindow && !settingsWindow\.isDestroyed\(\)\) return settingsWindow;/);
+  assert.match(main, /function showMainWindow[^]*?if \(!desktopBootstrapReady \|\| !overlayController\) return;\s*overlayController\.show\(\{ focus: true \}\)/);
   const bootstrap = main.slice(main.indexOf("app.whenReady().then"), main.indexOf('app.on("window-all-closed"'));
   assert.equal(bootstrap.indexOf("registerIpc()") < bootstrap.indexOf("desktopBootstrapReady = true"), true);
   assert.equal(bootstrap.indexOf("createApplicationTray()") < bootstrap.indexOf("desktopBootstrapReady = true"), true);
-  assert.equal(bootstrap.indexOf("desktopBootstrapReady = true") < bootstrap.indexOf("createWindow()"), true);
+  assert.equal(bootstrap.indexOf("desktopBootstrapReady = true") < bootstrap.indexOf("createSettingsWindow()"), true);
   assert.match(main, /stopBackend: async \(\) => \{[^]*?finally \{[^]*?meetingInProgress = false;[^]*?successfulStop = false;[^]*?resetCurrentAutoSavePath\(\);/);
 });
 
@@ -438,7 +437,7 @@ test("window close cancels and stops capture before waiting for a delayed start"
   assert.equal(stop > cancelBackend, true);
   assert.equal(awaitCancelBackend > stop, true);
   assert.equal(wait > awaitCancelBackend, true);
-  assert.match(app, /capture\.start\(selection, \{ signal: startSignal \}\)/);
+  assert.match(app, /capture\.start\(startResult\.sources, \{ signal: startSignal, sessionId: assistSessionId \}\)/);
 });
 
 test("the workspace keeps recording permission separate, assistance optional, and overlay hooks optional", async () => {
@@ -455,13 +454,13 @@ test("the workspace keeps recording permission separate, assistance optional, an
   assert.match(html, /<dialog id="session-consent-dialog"[^>]*aria-labelledby="session-consent-title"/);
   assert.match(html, />Start local transcription\?<\/h2>/);
   assert.match(html, />I have permission — start</);
-  assert.match(html, /Sending text to ChatGPT needs a separate approval\./);
-  assert.match(app, /else if \(!state\.active\) openSessionConsent\(\);/);
+  assert.doesNotMatch(html.slice(html.indexOf('id="session-consent-dialog"')), /id="screenshot-shortcut-enabled"/);
+  assert.match(app, /else if \(!state\.active\) void openSessionConsent\(\);/);
   assert.match(app, /function confirmSessionConsent\(\) \{\s*closeSessionConsent\(\);\s*void beginStartSession\(\);/s);
   assert.match(app, /sessionConsentDialog\.addEventListener\("close"[^]*?returnTarget\.focus\(\)/s);
 
   assert.match(html, /role="group" aria-label="Meeting views"/);
-  for (const view of ["copilot", "debrief"]) {
+  for (const view of ["copilot", "context", "debrief"]) {
     assert.match(html, new RegExp(`id="workspace-tab-${view}"[^>]*aria-expanded="false"[^>]*aria-controls="workspace-panel-${view}"`));
     assert.match(html, new RegExp(`id="workspace-panel-${view}"[^>]*role="region"[^>]*hidden`));
   }
@@ -472,10 +471,10 @@ test("the workspace keeps recording permission separate, assistance optional, an
   assert.match(app, /function prefillCopilotQuestion\(value\)[^]*?elements\.assistQuestion\.value = value\.slice[^]*?handleAssistQuestionInput\(\)[^]*?elements\.assistQuestion\.focus\(\)/s);
   const prefillFunction = app.slice(app.indexOf("function prefillCopilotQuestion"), app.indexOf("function checkEngineSetup"));
   assert.doesNotMatch(prefillFunction, /requestAssist\(|setAssistConsent\(/);
-  assert.match(app, /button\.title = "Prefill the question\. This does not send anything\."/);
+  assert.match(app, /const copilotActions = \["screenshotAssist", "cancelAssist"\]/);
 
   assert.match(html, /id="toggle-overlay"[^>]*aria-label="Show companion"[^>]*hidden/);
-  assert.match(app, /overlayStatus\?\.visible \? "Hide companion" : "Show companion"/);
+  assert.match(app, /overlayStatus\?\.visible \? "Hide overlay" : "Show overlay"/);
   assert.match(html, /id="overlay-settings-section"[^>]*hidden/);
   assert.match(app, /function hasOverlayBridge\(\) \{\s*return typeof bridge\?\.getOverlayStatus === "function";/s);
   assert.match(app, /typeof bridge\?\.onOverlayStatus === "function"/);
@@ -483,7 +482,14 @@ test("the workspace keeps recording permission separate, assistance optional, an
   assert.match(app, /const status = value\?\.status && typeof value\.status === "object" \? value\.status : value;/);
   assert.match(app, /Array\.isArray\(status\.shortcuts\?\.shortcuts\)/);
   assert.match(app, /shortcut\.available === true \|\| shortcut\.registered === true \|\| shortcut\.state === "registered"/);
-  assert.match(app, /return value\.replace\("CommandOrControl", "Ctrl\/Cmd"\);/);
+  const shortcutFormatter = app.slice(
+    app.indexOf("function formatShortcutAccelerator"),
+    app.indexOf("function renderOverlaySettings")
+  );
+  const formatShortcut = runInNewContext(shortcutFormatter + "\nformatShortcutAccelerator", {
+    document: { documentElement: { classList: { contains: (name) => name === "macos" } } }
+  });
+  assert.match(formatShortcut("CommandOrControl+Shift+Y"), /^(?:Cmd|Ctrl\/Cmd)\+Shift\+Y$/);
   assert.match(app, /elements\.overlayDisclosure\.textContent = overlayStatus\?\.disclosure\?\.body/);
   assert.match(app, /let overlayFeedback = null;/);
   assert.match(app, /elements\.overlayStatus\.textContent = overlayFeedback\?\.message \?\? statusMessage;/);
@@ -507,10 +513,15 @@ test("the workspace keeps recording permission separate, assistance optional, an
 
   const settings = html.slice(html.indexOf('<dialog id="settings-dialog"'), html.indexOf('<dialog id="local-delete-dialog"'));
   assert.match(settings, /id="meeting-setup-heading"/);
+  assert.doesNotMatch(html, /id="audio-permissions-dialog"/);
+  assert.match(settings, /id="permission-system-row"[^]*?id="permission-microphone-row"[^]*?id="permission-screen-row"[^]*?id="provider-settings-heading"/);
   assert.match(settings, /id="source-system"/);
   assert.match(settings, /id="provider-disclosure-summary"/);
-  const composer = html.slice(html.indexOf('id="assist-expanded"'), html.indexOf('id="workspace-panel-debrief"'));
-  assert.match(composer, /id="assist-privacy-settings"/);
+  const composer = html.slice(html.indexOf('id="assist-panel"'), html.indexOf('id="workspace-panel-context"'));
+  assert.match(composer, /id="screenshot-received"/);
+  assert.doesNotMatch(composer, /<select|type="checkbox"|<details/);
+  assert.match(settings, /id="meeting-profile-select"/);
+  assert.match(settings, /id="screenshot-shortcut-enabled"/);
   assert.doesNotMatch(composer, /provider-disclosure-summary|assist-request-preview|provider-policy-version/);
   assert.match(styles, /@media \(max-width: 799px\)[^]*?\.transcript-panel \{ display: none;/s);
 });

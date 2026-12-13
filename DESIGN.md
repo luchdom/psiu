@@ -75,7 +75,7 @@ components:
 
 ## Overview
 
-psiu opens on the live transcript. People can follow speech, read a translation, or open Copilot while the conversation continues. The capture bar stays visible as text scrolls.
+psiu opens to Settings. The overlay opens on the live transcript. People can follow speech, read a translation, or open Copilot while the conversation continues. The capture bar stays visible as text scrolls.
 
 Use the lowercase wordmark with the sea-glass **p** in the workspace and companion. The waiting transcript uses a static waveform. [Brand mark](desktop/renderer/assets/mark.svg) · [Waveform](desktop/renderer/assets/voice-trace.svg)
 
@@ -89,7 +89,7 @@ Use the system sans-serif face for UI labels and transcript text. Keep speaker n
 
 ## Layout
 
-The transcript fills the reading area on launch. At 800 CSS pixels and above, opening Copilot or Debrief adds a right pane. At smaller widths, that pane fills the reading area. Closing the pane restores the transcript. The wide transcript limits its content to 84ch and uses a 64px timestamp column.
+The transcript fills the overlay reading area when no other view is selected. At 800 CSS pixels and above, Copilot, Context, or Debrief opens in a right pane with a keyboard- and pointer-resizable separator. At smaller widths, the pane fills the reading area. Closing the pane restores the transcript. The wide transcript limits its content to 84ch and uses a 64px timestamp column.
 
 Place **Translate**, **Copy transcript** and **Save transcript copy** above the transcript. Keep **Meeting setup** beside the capture controls. At 480 CSS pixels of height or less, the capture bar fits on one line to leave room for speech. The macOS header reserves space for the native window buttons at every zoom level. [Workspace layout](desktop/renderer/styles.css)
 
@@ -103,12 +103,12 @@ Use the panel radius on reading areas and the smaller control radius on buttons 
 
 ## Components
 
-- Before the first meeting, **Review permissions** opens one row per audio source. Pair a verified source with a checkmark and a text status. **Done** returns to the workspace, where the user starts the meeting.
+- Open Settings at **Meeting setup** with a short readiness status. Put the two audio sources and optional screenshot access in one visible list. Pair granted access with a checkmark and a text status. Show the relevant action only while a permission needs attention. Place the engine and Copilot settings underneath.
 - The capture bar groups recording status, sources, elapsed time, and Start or Stop. Show model preparation in this bar.
 - Mark unfinished transcript text with **Draft**. Place each translation below its original segment. Put the privacy note and clear or restore action at the bottom of the transcript.
-- Copilot shows the response above the question field. While the answer streams, **Cancel** stays pinned beside the progress indicator.
-- Keep the sharing checkbox beside **Send to ChatGPT**. **Review context** shows the current selection. **Sharing details** opens the full explanation in Settings.
-- Show generated debrief sections before export and delete actions. The companion keeps its workspace and Copilot controls reachable while content scrolls.
+- Copilot keeps the question field below the response. Put **Analyze screenshot** beside **Send to ChatGPT**. Confirm screenshot receipt in the pane and keep **Cancel** alongside progress.
+- Show only the screenshot and cancel shortcuts in a compact row in Copilot. Keep the model, profile, private context, and shortcut approval in Meeting setup. Context is a separate, read-only view.
+- Use the footer slider for Private-mode opacity. In one-line mode, keep the latest completed answer and the restore control visible.
 - Give buttons and form controls a visible keyboard focus ring. Closing a pane or dialog returns focus to its opener.
 
 The developer catalogue uses the shared renderer styles and icons. From the repository root, run `python3 -m http.server 8765 --bind 127.0.0.1` and open the local catalogue. [Catalogue source](docs/design-system/index.html) · [Local catalogue](http://127.0.0.1:8765/docs/design-system/)

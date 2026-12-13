@@ -25,23 +25,25 @@ test("only dispatch-qualified Sends consume the session attempt budget", async (
   await assert.rejects(providerRequest(controller, "wrong-meeting"), { code: "invalid_session" });
   assert.equal(controller.session.requestCount, 0);
 
-  controller.revokeConsent();
-  await assert.rejects(providerRequest(controller, "meeting-accounting"), { code: "consent_required" });
+  await assert.rejects(providerRequest(controller, "meeting-accounting", false), { code: "consent_required" });
   assert.equal(controller.session.requestCount, 0);
-  grant(controller, "meeting-accounting");
 
+  const stale = createProviderSnapshot("stale-meeting");
   await assert.rejects(controller.requestAssist({
     sessionId: "meeting-accounting",
-    contextSnapshot: createProviderSnapshot("stale-meeting"),
+    contextSnapshot: stale,
+    approval: approve(stale),
     question: "What should I say?"
   }), { code: "invalid_session" });
   assert.equal(controller.session.requestCount, 0);
 
   const alreadyCanceled = new AbortController();
   alreadyCanceled.abort();
+  const context = createProviderSnapshot("meeting-accounting");
   await assert.rejects(controller.requestAssist({
     sessionId: "meeting-accounting",
-    contextSnapshot: createProviderSnapshot("meeting-accounting"),
+    contextSnapshot: context,
+    approval: approve(context),
     question: "What should I say?",
     signal: alreadyCanceled.signal
   }), { code: "provider_request_aborted" });
@@ -60,7 +62,7 @@ test("only dispatch-qualified Sends consume the session attempt budget", async (
   assert.equal(providerCalls, 1, "no request path retries the provider");
 });
 
-test("consent revocation cancels the ChatGPT request, suppresses late events, and preserves context", async () => {
+test("cancellation aborts the ChatGPT request, suppresses late events, and preserves context", async () => {
   const started = deferred();
   const providerResult = deferred();
   const delivered = [];
@@ -85,18 +87,18 @@ test("consent revocation cancels the ChatGPT request, suppresses late events, an
   const pending = controller.requestAssist({
     sessionId: "meeting-consent",
     contextSnapshot: snapshot,
+    approval: approve(snapshot),
     question: "What should I say?",
     onEvent: (event) => delivered.push(event)
   });
   await started.promise;
-  assert.equal(controller.revokeConsent(), true);
+  assert.equal(controller.cancelRequest(), true);
   assert.equal(providerSignal.aborted, true);
   await emitProviderEvent({ type: "delta", delta: "LATE_PROVIDER_CANARY" });
   providerResult.resolve({ text: "LATE_PROVIDER_CANARY", usage: null });
   await assert.rejects(pending, { code: "provider_request_aborted" });
 
   const status = await controller.getStatus();
-  assert.equal(status.consentGranted, false);
   assert.equal(status.inFlight, false);
   assert.deepEqual(delivered, []);
   assert.equal(providerCalls, 1);
@@ -258,16 +260,14 @@ function readyProviderController({ provider, sessionId, now = () => 10_000 }) {
   });
   controller.setMode("chatgpt");
   controller.startSession(sessionId);
-  grant(controller, sessionId);
   return controller;
 }
 
-function providerRequest(controller, sessionId, overrides = {}) {
+function providerRequest(controller, sessionId, approved = true) {
+  const snapshot = createProviderSnapshot(sessionId);
   return controller.requestAssist({
-    sessionId,
-    contextSnapshot: createProviderSnapshot(sessionId),
-    question: "What should I say?",
-    ...overrides
+    sessionId, contextSnapshot: snapshot, question: "What should I say?",
+    approval: approved ? approve(snapshot) : undefined
   });
 }
 
@@ -335,11 +335,8 @@ function createChatGPTStub(provider) {
   return stub;
 }
 
-function grant(controller, sessionId) {
-  return controller.grantConsent({
-    sessionId,
-    disclosureVersion: PROVIDER_DISCLOSURE_VERSION
-  });
+function approve(context) {
+  return { context, disclosureVersion: PROVIDER_DISCLOSURE_VERSION, model: "test-model", assertCurrent() {} };
 }
 
 function collect(controller) {

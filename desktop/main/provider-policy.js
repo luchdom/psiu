@@ -1,9 +1,9 @@
-export const PROVIDER_DISCLOSURE_VERSION = "2026-09-11.v4";
+export const PROVIDER_DISCLOSURE_VERSION = "2026-12-07.v5";
 
 export const PROVIDER_DISCLOSURE = Object.freeze({
   version: PROVIDER_DISCLOSURE_VERSION,
   title: "Share meeting context with ChatGPT?",
-  summary: "Connecting ChatGPT, choosing a meeting profile, or editing private context sends no meeting content. Each Send shares only your question, the shown built-in profile, the private context packs you selected for this meeting, and finalized transcript text with anonymous speaker labels and timestamps. Audio, draft transcript text, translations, unselected packs, and manual speaker names are never sent. Codex manages ChatGPT sign-in and token refresh outside the renderer, and usage counts against the connected ChatGPT plan instead of a separately billed API key.",
+  summary: "Each Send to ChatGPT shares your question, the selected meeting profile and private context, and finalized transcript text with anonymous speaker labels and timestamps. Analyze screenshot also sends one image of the display containing the overlay, including anything visible on that display. The transcript text excludes drafts, translations, and manual speaker names. Audio stays on this device. Usage counts against your connected ChatGPT plan.",
   links: Object.freeze([
     Object.freeze({ id: "privacy", label: "Privacy" }),
     Object.freeze({ id: "data-controls", label: "Data controls" }),
@@ -65,7 +65,16 @@ export function sanitizeStoredProviderSettings(value) {
   const mode = AVAILABLE_MODE_SET.has(input.providerMode)
     ? input.providerMode
     : DEFAULT_PROVIDER_MODE;
-  return Object.freeze({ providerMode: mode });
+  return Object.freeze({
+    providerMode: mode,
+    providerModel: isProviderModelId(input.providerModel) ? input.providerModel : null,
+    screenshotShortcutApproval: input.screenshotShortcutApproval === PROVIDER_DISCLOSURE_VERSION
+      ? PROVIDER_DISCLOSURE_VERSION : null
+  });
+}
+
+export function isProviderModelId(value) {
+  return typeof value === "string" && /^[a-z0-9][a-z0-9._-]{0,127}$/iu.test(value);
 }
 
 export function assertAvailableProviderMode(value) {

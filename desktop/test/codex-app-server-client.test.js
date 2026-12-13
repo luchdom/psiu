@@ -90,6 +90,31 @@ test("unsupported methods are rejected before the subprocess can start", async (
   assert.equal(spawnCalls, 0);
 });
 
+test("a revoked request is rejected after runtime startup and before the client writes it", async () => {
+  let replyToInitialize;
+  let notifyInitializing;
+  const initializing = new Promise((resolve) => { notifyInitializing = resolve; });
+  const child = createChild((message, process) => {
+    if (message.method === "initialize") {
+      replyToInitialize = () => process.respond(message.id, {});
+      notifyInitializing();
+    }
+  });
+  const client = createClient({ spawnProcess: () => child });
+  let revoked = false;
+  const pending = client.request("turn/start", { threadId: "thread-1" }, {
+    beforeSend() {
+      assert.equal(revoked, true);
+      throw Object.assign(new Error("Request canceled"), { code: "provider_request_aborted" });
+    }
+  });
+  await initializing;
+  revoked = true;
+  replyToInitialize();
+  await assert.rejects(pending, { code: "provider_request_aborted" });
+  assert.equal(child.messages.some(({ method }) => method === "turn/start"), false);
+});
+
 test("server requests are denied and surfaced as security violations without executing anything", async () => {
   const child = createChild((message, process) => {
     if (message.method === "initialize") process.respond(message.id, {});

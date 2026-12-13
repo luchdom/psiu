@@ -103,7 +103,7 @@ test("debrief items stay editable, source-linked, and independently clearable", 
   const [html, app] = await rendererSources();
   const sourceFocus = app.slice(app.indexOf("function focusDebriefSource"), app.indexOf("function buildDebriefMarkdown"));
   const transcriptToggle = app.slice(app.indexOf("async function toggleTranscriptView"), app.indexOf("async function generateLocalDebrief"));
-  const clearAssist = app.slice(app.indexOf("async function clearAssistResponse"), app.indexOf("function resetAssistRequest"));
+  const clearAssist = app.slice(app.indexOf("async function clearAssistResponse"), app.indexOf("function describeAssistSendBlocker"));
   const clearDebrief = app.slice(app.indexOf("async function clearDebrief"), app.indexOf("async function deleteDebriefSourceData"));
   const deleteSourceData = app.slice(app.indexOf("async function deleteDebriefSourceData"), app.indexOf("function confirmLocalDeletion"));
 

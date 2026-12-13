@@ -5,9 +5,11 @@ import path from "node:path";
 import test from "node:test";
 import {
   DEFAULT_SETTINGS,
+  UNAVAILABLE_COPILOT_CONTEXT,
   createSettingsStore,
   sanitizeSettings
 } from "../main/settings-store.js";
+import { PROVIDER_DISCLOSURE_VERSION } from "../main/provider-policy.js";
 import { createModelCatalogFromJson } from "../main/model-catalog.js";
 
 const manifestSource = await fs.readFile(
@@ -38,7 +40,13 @@ test("settings sanitization uses the runtime catalog and preserves multilingual 
     autoSave: false,
     closeBehavior: "quit",
     minimizeToTray: false,
-    providerMode: "chatgpt"
+    providerMode: "chatgpt",
+    providerModel: null,
+    audioSources: null,
+    audioChecks: null,
+    copilotScreenshots: true,
+    screenshotShortcutApproval: null,
+    copilotContext: null
   });
   assert.deepEqual(sanitizeSettings({
     model: "removed-model",
@@ -93,6 +101,7 @@ test("settings save uses the user-data directory, strips unknown values, and lea
     closeBehavior: "tray",
     minimizeToTray: true,
     providerMode: "chatgpt",
+    audioChecks: { scope: "darwin/27.2.1", system: true, microphone: null, unknown: "discarded" },
     openAIModel: "gpt-5.6-luna",
     secret: "not persisted"
   });
@@ -106,7 +115,13 @@ test("settings save uses the user-data directory, strips unknown values, and lea
     autoSave: true,
     closeBehavior: "tray",
     minimizeToTray: true,
-    providerMode: "chatgpt"
+    providerMode: "chatgpt",
+    providerModel: null,
+    audioSources: null,
+    audioChecks: { scope: "darwin/27.2.1", system: true, microphone: null },
+    copilotScreenshots: true,
+    screenshotShortcutApproval: null,
+    copilotContext: null
   });
   assert.deepEqual(await store.load(), saved);
   assert.deepEqual(
@@ -132,6 +147,27 @@ test("settings update preserves current values while sanitizing the patch", asyn
   assert.deepEqual(await store.load(), updated);
 });
 
+test("Copilot preferences persist across reopened stores and old shortcut approval expires", async (t) => {
+  const userDataPath = await makeTemporaryDirectory(t);
+  const store = createSettingsStore({ userDataPath, catalog });
+  const copilotContext = {
+    profile: { profileId: "sales", profileVersion: 1 },
+    contextPacks: [{ id: "a1111111-1111-4111-8111-111111111111", revision: 3 }]
+  };
+  await Promise.all([
+    store.update({ providerMode: "chatgpt", providerModel: "test-model" }),
+    store.update({ copilotContext, screenshotShortcutApproval: PROVIDER_DISCLOSURE_VERSION })
+  ]);
+  const reopened = createSettingsStore({ userDataPath, catalog });
+  const saved = await reopened.load();
+  assert.equal(saved.providerModel, "test-model");
+  assert.equal(saved.screenshotShortcutApproval, PROVIDER_DISCLOSURE_VERSION);
+  assert.deepEqual(saved.copilotContext, copilotContext);
+  const expired = await reopened.update({ screenshotShortcutApproval: "old-policy" });
+  assert.equal(expired.screenshotShortcutApproval, null);
+  assert.deepEqual(expired.copilotContext, copilotContext);
+});
+
 test("settings store rejects paths outside its injected user-data directory", () => {
   assert.throws(() => createSettingsStore({ userDataPath: "relative", catalog }), /absolute path/);
   assert.throws(
@@ -146,3 +182,17 @@ async function makeTemporaryDirectory(t) {
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   return directory;
 }
+
+
+test("an unreadable saved Copilot context stays blocked until explicitly reset", async (t) => {
+  const userDataPath = await makeTemporaryDirectory(t);
+  const store = createSettingsStore({ userDataPath, catalog });
+  await fs.writeFile(store.filePath, JSON.stringify({ providerMode: "chatgpt", copilotContext: {
+    profile: { profileId: "sales", profileVersion: 1 },
+    contextPacks: [{ id: "a1111111-1111-4111-8111-111111111111", revision: "3" }]
+  }}));
+  assert.equal((await store.load()).copilotContext, UNAVAILABLE_COPILOT_CONTEXT);
+  assert.equal((await store.update({ minimizeToTray: true })).copilotContext, UNAVAILABLE_COPILOT_CONTEXT);
+  assert.equal((await createSettingsStore({ userDataPath, catalog }).load()).copilotContext, UNAVAILABLE_COPILOT_CONTEXT);
+  assert.equal((await store.update({ copilotContext: null })).copilotContext, null);
+});

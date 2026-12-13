@@ -4,6 +4,7 @@ const INTERRUPTION_REASONS = Object.freeze({
   mainUnresponsive: "main_renderer_unresponsive",
   mainProcessGone: "main_renderer_terminated",
   mainLoadFailed: "main_renderer_load_failed",
+  mainNavigated: "main_renderer_navigated",
   overlayProcessGone: "overlay_renderer_terminated",
   overlayLoadFailed: "overlay_renderer_load_failed"
 });
@@ -13,7 +14,8 @@ const UNSAFE_REASONS = new Set([
   INTERRUPTION_REASONS.powerResume,
   INTERRUPTION_REASONS.mainUnresponsive,
   INTERRUPTION_REASONS.mainProcessGone,
-  INTERRUPTION_REASONS.mainLoadFailed
+  INTERRUPTION_REASONS.mainLoadFailed,
+  INTERRUPTION_REASONS.mainNavigated
 ]);
 
 export const RUNTIME_INTERRUPTION_REASONS = INTERRUPTION_REASONS;

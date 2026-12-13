@@ -7,6 +7,7 @@ import {
   assertAvailableProviderMode,
   buildTranscriptContext,
   getProviderCatalog,
+  isProviderModelId,
   normalizeAssistQuestion,
   normalizeProviderContextSnapshot,
   normalizeSessionId
@@ -42,7 +43,9 @@ export class ProviderController extends EventEmitter {
     this.clearTimeoutFn = clearTimeoutFn;
     this.contextBuilder = contextBuilder;
     this.mode = DEFAULT_PROVIDER_MODE;
+    this.model = null;
     this.session = null;
+    this.consumedApprovals = new WeakSet();
     this.operations = new Set();
     this.requestSequence = 0;
     this.signOutFailed = false;
@@ -55,14 +58,16 @@ export class ProviderController extends EventEmitter {
     if (mode === this.mode) return this.mode;
     this.cancelRequest();
     this.mode = mode;
-    if (this.session) this.session.consentVersion = null;
     this.emit("status-changed");
     return this.mode;
   }
 
-  configure({ mode = this.mode } = {}) {
+  configure({ mode = this.mode, model = this.model } = {}) {
+    if (model !== null && !isProviderModelId(model)) throw new TypeError("The ChatGPT model selection is invalid.");
     this.setMode(assertAvailableProviderMode(mode));
-    return Object.freeze({ mode: this.mode });
+    if (this.model !== model) this.cancelRequest();
+    this.model = model;
+    return Object.freeze({ mode: this.mode, model: this.model });
   }
 
   startSession(value) {
@@ -70,7 +75,6 @@ export class ProviderController extends EventEmitter {
     this.cancelRequest();
     this.session = {
       id,
-      consentVersion: null,
       requestCount: 0,
       lastRequestAt: null
     };
@@ -84,28 +88,6 @@ export class ProviderController extends EventEmitter {
     return true;
   }
 
-  grantConsent({ sessionId, disclosureVersion } = {}) {
-    if (this.mode === "off") throw providerOffError();
-    const id = normalizeSessionId(sessionId);
-    if (!this.session || this.session.id !== id) throw invalidSessionError();
-    if (disclosureVersion !== PROVIDER_DISCLOSURE_VERSION) {
-      throw new ProviderControllerError(
-        "consent_version_mismatch",
-        "Review the current data-sharing disclosure before continuing."
-      );
-    }
-    this.session.consentVersion = disclosureVersion;
-    return Object.freeze({ granted: true, disclosureVersion });
-  }
-
-  revokeConsent() {
-    this.cancelRequest();
-    if (!this.session) return false;
-    const hadConsent = this.session.consentVersion !== null;
-    this.session.consentVersion = null;
-    return hadConsent;
-  }
-
   async connectAccount() {
     if (this.mode !== "chatgpt") throw providerOffError();
     return this.chatGPTProvider.startLogin();
@@ -117,7 +99,6 @@ export class ProviderController extends EventEmitter {
 
   async disconnectAccount() {
     this.cancelRequest();
-    if (this.session) this.session.consentVersion = null;
     this.setMode("off");
     this.signOutFailed = true;
     try {
@@ -144,10 +125,12 @@ export class ProviderController extends EventEmitter {
           models: Object.freeze([])
         })
       : await this.chatGPTProvider.getStatus();
-    const configured = remote.authState === "signed_in" && remote.model !== null;
+    const model = this.model === null ? remote.model
+      : remote.models.find(({ id }) => id === this.model) ?? null;
+    const configured = remote.authState === "signed_in" && model !== null;
     return Object.freeze({
       mode: this.mode,
-      model: remote.model,
+      model,
       configured,
       removable: remote.authState === "signed_in"
         || remote.authState === "wrong_method"
@@ -160,7 +143,6 @@ export class ProviderController extends EventEmitter {
       loginFailed: remote.loginFailed === true,
       planType: remote.planType,
       sessionActive: this.session !== null,
-      consentGranted: this.session?.consentVersion === PROVIDER_DISCLOSURE_VERSION,
       inFlight: this.operations.size > 0,
       disclosure: PROVIDER_DISCLOSURE,
       catalog: Object.freeze({
@@ -170,7 +152,9 @@ export class ProviderController extends EventEmitter {
     });
   }
 
-  async requestAssist({ sessionId, contextSnapshot, question, signal, onEvent = () => {} } = {}) {
+  async requestAssist({
+    sessionId, contextSnapshot, question, screenshot, approval, signal, onEvent = () => {}
+  } = {}) {
     // This check intentionally precedes session/question/context/runtime work.
     // Provider Off therefore has a mechanically testable zero-provider boundary.
     if (this.mode === "off") throw providerOffError();
@@ -183,16 +167,18 @@ export class ProviderController extends EventEmitter {
     if (!this.session || normalizeSessionId(sessionId) !== this.session.id) {
       throw invalidSessionError();
     }
-    if (this.session.consentVersion !== PROVIDER_DISCLOSURE_VERSION) {
+    if (approval?.context !== contextSnapshot || approval?.disclosureVersion !== PROVIDER_DISCLOSURE_VERSION
+      || !isProviderModelId(approval.model) || (this.model !== null && approval.model !== this.model)
+      || typeof approval.assertCurrent !== "function" || this.consumedApprovals.has(approval)) {
       throw new ProviderControllerError(
         "consent_required",
-        "Approve data sharing for this meeting before requesting assistance."
+        "Use the Copilot send or screenshot action to approve this request."
       );
     }
     const snapshot = normalizeProviderContextSnapshot(contextSnapshot, {
       expectedSessionId: this.session.id
     });
-    if (snapshot.segments.length === 0) {
+    if (snapshot.segments.length === 0 && screenshot === undefined) {
       throw new ProviderControllerError(
         "assist_context_empty",
         "Wait for finalized transcript text before requesting assistance."
@@ -214,6 +200,7 @@ export class ProviderController extends EventEmitter {
     }
     const normalizedQuestion = normalizeAssistQuestion(question);
     if (typeof onEvent !== "function") throw new TypeError("onEvent must be a function.");
+    this.consumedApprovals.add(approval);
 
     const operation = {
       requestId: `assist-${++this.requestSequence}`,
@@ -258,9 +245,11 @@ export class ProviderController extends EventEmitter {
       if (this.session !== operation.session) throw abortedRequestError();
 
       const result = await this.chatGPTProvider.streamAssist({
-        model: null,
+        model: approval.model,
         question: normalizedQuestion,
         context,
+        ...(screenshot === undefined ? {} : { screenshot }),
+        assertRequestCurrent: approval.assertCurrent,
         signal: operation.abortController.signal,
         onEvent: async (event) => {
           if (operation.abortController.signal.aborted || this.session !== operation.session) return;
@@ -356,6 +345,7 @@ function sanitizeProviderFailure(error) {
   const knownMessages = new Map([
     ["chatgpt_sign_in_required", "Connect ChatGPT in Settings before requesting assistance."],
     ["chatgpt_model_unavailable", "No compatible ChatGPT model is currently available for meeting assistance."],
+    ["screenshot_model_unsupported", "The connected ChatGPT model does not support screenshots."],
     ["app_server_unavailable", "The ChatGPT assistance runtime is unavailable."],
     ["app_server_timeout", "The ChatGPT assistance runtime did not respond in time."],
     ["app_server_protocol_error", "The ChatGPT assistance runtime returned an invalid response."],

@@ -3,13 +3,13 @@ import test from "node:test";
 import { createAudioPermissions } from "../renderer/audio-permissions.js";
 
 const macScope = "darwin/27.2.1";
-const stableKey = `psiu.audio-access.1/${macScope}`;
-const legacyKey = `${stableKey}/0.11.0/1765140000000`;
 
-function startRenderer(t, savedChecks, {
-  scope = macScope,
+function startRenderer(t, {
   microphone = "granted",
-  includeMic = false
+  includeMic = false,
+  screen = "denied",
+  useScreenshots = false,
+  checks = { scope: macScope, system: true, microphone: null }
 } = {}) {
   const nodes = new Map();
   const element = () => ({ dataset: {}, previousElementSibling: {}, addEventListener() {} });
@@ -22,13 +22,7 @@ function startRenderer(t, savedChecks, {
   };
   const globals = {
     document,
-    window: { addEventListener() {} },
-    localStorage: {
-      getItem: (key) => savedChecks.get(key) ?? null,
-      setItem: (key, value) => savedChecks.set(key, value),
-      key: (index) => [...savedChecks.keys()][index] ?? null,
-      get length() { return savedChecks.size; }
-    }
+    window: { addEventListener() {} }
   };
   for (const [key, value] of Object.entries(globals)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -39,49 +33,51 @@ function startRenderer(t, savedChecks, {
     });
   }
 
-  const permissions = createAudioPermissions({
+  const createPermissions = () => createAudioPermissions({
     bridge: {
       async getAudioPermissionStatus() {
-        return { ok: true, microphone, scope };
+        return { ok: true, microphone, checks, screen };
+      },
+      async invalidateAudioCheck(source) {
+        checks[source] = false;
+        return { ok: true };
       }
     },
     selection: () => ({ system: true, microphone: includeMic }),
+    screenshotsSelected: () => useScreenshots,
+    isBusy: () => false,
     onChange() {}
   });
   return {
-    permissions,
+    permissions: createPermissions(),
+    createPermissions,
+    checks,
     status: (source) => document.getElementById(`permission-${source}-status`).textContent
   };
 }
 
-test("a macOS build restores the previous build's system audio check", async (t) => {
-  const savedChecks = new Map([[legacyKey, "verified"]]);
-  const { permissions, status } = startRenderer(t, savedChecks);
+test("a remembered system audio check is shown as previously checked", async (t) => {
+  const { permissions, status } = startRenderer(t);
   await permissions.refresh();
   assert.equal(permissions.ready(), true);
   assert.equal(status("system"), "Previously checked");
-  assert.equal(savedChecks.get(stableKey), "verified");
 });
 
 test("a failed check stays invalidated after restart even with an older verified check", async (t) => {
-  const savedChecks = new Map([[stableKey, "verified"], [legacyKey, "verified"]]);
-  const { permissions } = startRenderer(t, savedChecks);
+  const { permissions, createPermissions, checks, status } = startRenderer(t);
   await permissions.refresh();
   permissions.invalidate("system");
   assert.equal(permissions.ready(), false);
 
-  const restarted = createAudioPermissions({
-    bridge: { async getAudioPermissionStatus() { return { ok: true, scope: macScope }; } },
-    selection: () => ({ system: true }),
-    onChange() {}
-  });
+  const restarted = createPermissions();
   await restarted.refresh();
   assert.equal(restarted.ready(), false);
-  assert.equal(savedChecks.get(stableKey), "unchecked");
+  assert.equal(checks.system, false);
+  assert.equal(status("system"), "Needs attention");
 });
 
 test("a previous check never substitutes for the current macOS microphone status", async (t) => {
-  const { permissions, status } = startRenderer(t, new Map([[stableKey, "verified"]]), {
+  const { permissions, status } = startRenderer(t, {
     includeMic: true,
     microphone: "denied"
   });
@@ -91,10 +87,19 @@ test("a previous check never substitutes for the current macOS microphone status
   assert.equal(permissions.ready(), false);
 });
 
-test("a new macOS version does not reuse an earlier system audio check", async (t) => {
-  const { permissions } = startRenderer(t, new Map([[legacyKey, "verified"], [stableKey, "verified"]]), {
-    scope: "darwin/28.0.0"
-  });
+test("a profile without a verified audio check is blocked", async (t) => {
+  const { permissions } = startRenderer(t, { checks: { scope: macScope, system: null } });
   await permissions.refresh();
   assert.equal(permissions.ready(), false);
+});
+
+
+test("missing screen access is separate from a remembered system audio check", async (t) => {
+  const { permissions, status } = startRenderer(t, { useScreenshots: true });
+  permissions.setPlatform("darwin");
+  await permissions.refresh();
+  assert.equal(permissions.ready(), true);
+  assert.equal(permissions.screenshotsReady(), false);
+  assert.equal(status("system"), "Previously checked");
+  assert.equal(status("screen"), "Needs access");
 });

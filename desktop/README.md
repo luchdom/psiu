@@ -57,86 +57,101 @@ The macOS menu bar displays the same psiu icon and tooltip in every state. On Wi
 
 Open **Settings > App behavior** to change the defaults:
 
-- Closing quits the app by default. Opt in to keeping it in the Windows notification area or macOS menu bar.
+- Closing Settings hides it while the workspace is open. When the workspace is closed and there is no active meeting, the App behavior setting controls whether closing Settings quits psiu or keeps it in the tray.
 - Minimizing uses normal operating-system behavior by default. Minimize-to-tray is separate and opt in.
 - Launch at sign-in is off by default and is available only in an installed Windows or macOS build. It uses the operating system's login-item API, opens the first window hidden, and never starts transcription.
 
-Only one app instance runs. A second launch shows and focuses the existing window. The explicit `--hidden` argument hides the first window for startup integration without changing capture state.
+Only one app instance runs. A second launch opens Settings for that instance. The explicit `--hidden` argument hides the first window for startup integration without changing capture state.
 
-## Meeting workspace and companion overlay
+## Settings and the overlay workspace
 
-The recording bar shows audio sources, the selected model, elapsed time, model preparation and Start or Stop. Choose **Meeting setup** to change sources, model or language. Expand **Copilot context** there to manage the profile and private packs.
+psiu opens to **Meeting setup** in Settings. Review selected audio sources,
+microphone and system audio access, the local engine, and optional Copilot
+features on that page. Choose **Open overlay** when the setup is ready.
+Closing Settings while the overlay is open leaves the workspace running.
 
-The transcript opens at full width. Select **Copilot** or **Debrief** to open an assistance pane. Below 800 CSS pixels, the pane fills the reading area. Close it with the same control, the Close pane button, or Escape. The recording bar stays visible.
+The recording bar shows your audio sources, model, elapsed time, and Start or
+Stop. If setup needs attention, the Start control opens the same Meeting setup page. The overlay’s
+**Context** view shows the meeting profile, selected private notes, and
+finalized transcript. **Copilot** keeps the question, answer, and screenshot action together.
 
-Use the section buttons in **Settings** to open a preference group. **Translate** in the transcript toolbar opens Translation directly. **Copilot privacy** explains what each Send shares. [Desktop design system](../DESIGN.md)
+At 800 CSS pixels and above, drag the separator between the transcript and the
+right pane to give either more space. Arrow keys also resize the pane when the
+separator has focus. On narrower overlays, the selected pane fills the reading
+area. The **One-line view** button shows the latest completed Copilot answer in a
+short window. Use its restore button or the same shortcut to expand again.
 
-### Recording permission versus ChatGPT consent
+### Recording permission and ChatGPT sharing
 
-With an audio source selected, **Start transcription** opens a focused confirmation dialog before capture begins. It explains local processing and asks you to confirm that everyone knows about transcription and that you have permission. Cancel returns focus to the control you used to open the dialog. ChatGPT has its own disclosure and Send button.
+Start transcription requires confirmation before opening audio inputs.
+**Send to ChatGPT** and **Analyze screenshot** each approve one request using
+the current meeting. Review its source material in the overlay’s **Context** view.
 
-Account connection is separate from sending meeting context. Provider selection, profile selection, pack management, Copilot expansion, and **Review context** send no meeting content. Each ChatGPT transmission still requires the exact current meeting disclosure to be accepted and the user to choose **Send** explicitly. The normal Send preflight freezes and consumes a fresh main-owned one-use context pack; manual Review is optional and inspect-only.
+**Analyze screenshot** captures one image of the display containing the overlay
+and reports receipt before the answer. It works as soon as transcription starts.
+On macOS, allow Screen Recording in Meeting setup before starting a meeting
+with screenshots enabled. Turn screenshots off there to keep text Copilot. The
+shortcut starts off and is enabled separately under **Copilot privacy** on the
+same page. psiu keeps image bytes in memory for the request.
 
-### Overlay behavior and modes
+### Overlay modes and shortcuts
 
-The companion overlay is a separate compact, non-transparent window. It initializes hidden, and preparation, transcription, errors, and stopping update its state without revealing, focusing, or activating it. It appears only after an explicit **Show overlay** action in the workspace or Settings, the global Show/Hide shortcut, or an explicit overlay reset. If already visible, it stays visible and updates in place without stealing focus. Its status is one of **Ready — not recording**, **Preparing — not recording**, **Recording and transcribing**, **Needs attention**, or **Stopped — not recording**, with current source and elapsed time where applicable. Stopping the meeting or starting its replacement clears projected transcript and Copilot output without affecting the full transcript store.
-
-Projection into the overlay is intentionally narrow: at most the two newest finalized transcript segments, each capped at 2,000 characters, and the latest explicitly requested suggestion, capped at 4,000 characters. Draft text, private-pack bodies, authentication data, the provider question, raw audio, and provider-request controls do not enter its status DTO. Its only actions are **Show workspace**, **Open Copilot**, and **Hide**; it cannot start audio capture, manage the ChatGPT connection, or send a ChatGPT request.
-
-The default **Accessible** mode is fully opaque, focusable, and overt. **Private** mode asks supported Windows/macOS APIs for content protection and permits **60–100%** opacity, but it is only a privacy aid: the overlay may still appear with some applications, operating-system versions, or capture methods, and it is not stealth or guaranteed invisibility. The app persists only settings version, mode, opacity, validated bounds, and display identity in `overlay-settings.json` under Electron `userData`. Transcript/provider content, visibility, click-through state, and shortcut state are not persisted. A malformed settings file fails closed to the accessible opaque default.
-
-Click-through can be enabled only in Private mode and only while the Show/Hide recovery shortcut is successfully registered. It is disabled if the recovery shortcut becomes unavailable, when Accessible mode is restored, on reset, and across app restart. While click-through is active the overlay is not focusable; recovery remains available through the registered Show/Hide shortcut.
-
-### Global shortcuts
+**Accessible** mode uses full opacity. In **Private** mode, drag the footer
+slider to set opacity from 60 to 100 percent. Private mode requests native
+capture protection. Results vary by the meeting or capture app and OS version.
+Click-through requires Private mode and a registered Show/Hide recovery shortcut.
 
 | Action | Shortcut |
 | --- | --- |
 | Show or hide overlay | **Ctrl/Cmd+Shift+Space** |
-| Focus Copilot in the full workspace | **Ctrl/Cmd+Shift+A** |
-| Cancel the current Copilot request | **Ctrl/Cmd+Shift+Esc** |
-| Increase private-mode opacity by 5% | **Ctrl/Cmd+Alt+Up** |
-| Decrease private-mode opacity by 5% | **Ctrl/Cmd+Alt+Down** |
-| Toggle private-mode click-through | **Ctrl/Cmd+Shift+X** |
+| Focus Copilot | **Ctrl/Cmd+Shift+A** |
+| Cancel Copilot request | **Ctrl/Cmd+Shift+Esc** |
+| Analyze screenshot | **Ctrl/Cmd+Shift+Y** |
+| Toggle one-line view | **Ctrl/Cmd+Shift+M** |
+| Increase private opacity by 5% | **Ctrl/Cmd+Alt+Up** |
+| Decrease private opacity by 5% | **Ctrl/Cmd+Alt+Down** |
+| Toggle private click-through | **Ctrl/Cmd+Shift+X** |
 
-Each accelerator registers independently and reports registered, unavailable, blocked, or unregistered state with a sanitized reason. A conflict does not disable unrelated actions. **Retry shortcuts** retries unavailable registrations, restoring the Show/Hide recovery path before click-through. **Reset shortcuts** unregisters only accelerators owned by psiu and restores the defaults. The in-window actions remain available when a global shortcut is reserved by the operating system.
-
-The overlay window uses `contextIsolation`, sandboxing, disabled Node integration/devtools, a strict content-security policy, blocked navigation/new-window creation, and a dedicated minimal preload that exposes only status subscription plus Show workspace, Open Copilot, and Hide. Main accepts overlay IPC only from the exact local main frame, validates argument counts and bounded DTOs, and sanitizes errors. Move/resize state is clamped to the current display work area; display add/remove/metrics changes recover an off-screen overlay to an available display. Reset restores the accessible, opaque, focusable, non-click-through default at a safe location. Overlay or shortcut initialization failure cannot block local transcription.
+The Copilot pane shows the screenshot and cancel shortcuts.
+**Settings > Overlay & shortcuts** can retry or reset the shortcuts. The
+overlay maintains its expanded bounds across launches and recovers to an
+available display. One-line mode and click-through are session-only.
 
 ## Hosted AI assistance
 
-**Settings > AI assistance** configures the optional hosted meeting-assistance flow. **Off** is the default. **ChatGPT account** is available, and **Local model — coming later** is visible but disabled. Choosing ChatGPT, a meeting profile, or private context does not send meeting content. Legacy `openai` settings migrate to Off instead of silently enabling the new connection.
+**AI assistance** on the Meeting setup page configures the optional hosted meeting-assistance flow. **Off** is the default. **ChatGPT account** is available, and **Local model — coming later** is visible but disabled. Choosing ChatGPT, a meeting profile, or private context does not send meeting content. Legacy `openai` settings migrate to Off instead of silently enabling the new connection.
 
 There is no API-key form or clipboard import. **Connect ChatGPT** invokes an argument-free main-process handler that starts Codex's managed ChatGPT browser flow and opens the returned URL only after enforcing an HTTPS OpenAI/ChatGPT host allowlist. The renderer never receives that URL. Codex owns token exchange, refresh, and persistence in the operating-system credential store under an app-local `CODEX_HOME`.
 
-Settings exposes only privacy-safe runtime, signed-in, plan-class, and selected-model status. It never receives tokens, account email, account ID, credential path, provider stderr, or raw exceptions. **Sign out** cancels provider work, clears per-meeting consent, signs out through Codex, and turns the provider Off.
+Select a **ChatGPT model** from the connected account in **AI assistance** on the Meeting setup page. **Automatic** prioritizes a model that supports screenshots. A selected model handles both text and screenshots when supported. If it becomes unavailable, choose another model or Automatic. Settings shows connection, plan and model status. **Sign out** cancels provider work, disables the screenshot shortcut, and turns assistance Off.
 
 The main process owns a pinned Codex `0.144.5` App Server subprocess over stdio, versioned disclosure, request bounds, cancellation, and sanitized failures. It uses an isolated empty working directory and disables shell, unified execution, apps, browsers, web search, and remote plugins at startup and per thread. With the provider Off, the controller exits before starting Codex or serializing transcript context. Provider setup failure cannot prevent local transcription from starting or stopping.
 
 ### Meeting profiles and private context
 
-The meeting setup offers six immutable, versioned built-in profiles: **General**, **Sales**, **Interview**, **Presentation**, **Leadership / negotiation**, and **Custom**. They are app-owned response preferences with fixed limitations and compatible context categories; **Custom** is still a built-in profile rather than a user-editable system prompt. Profile quick actions only prefill and focus the explicit question field. They never accept consent or submit a request automatically.
+**Copilot context** on the Meeting setup page saves the meeting profile and selected private packs for future meetings. **General** with no packs is the default. The other built-in profiles are **Sales**, **Interview**, **Presentation**, **Leadership / negotiation**, and **Custom**. The profiles have fixed response styles and compatible pack categories.
 
-Use **Manage…** under **Private context** to create local plain-text or Markdown-formatted packs in the objective, talking-points, job-description, resume, product-facts, presentation-notes, or custom-notes categories. The complete versioned store is encrypted through Electron `safeStorage` and written atomically as ciphertext under the app user-data directory; Windows uses DPAPI and macOS uses Keychain. If OS secure storage is unavailable, the app exposes no saved packs and pack creation or loading fails closed. An unreadable or invalid store is left untouched and disables pack changes without blocking the built-in profiles or local transcription.
+Use **Manage private context** to create local plain-text or Markdown-formatted packs in the objective, talking-points, job-description, resume, product-facts, presentation-notes, or custom-notes categories. The complete versioned store is encrypted through Electron `safeStorage` and written atomically as ciphertext under the app user-data directory; Windows uses DPAPI and macOS uses Keychain. If OS secure storage is unavailable, the app exposes no saved packs and pack creation or loading fails closed. An unreadable or invalid store is left untouched and disables pack changes without blocking the built-in profiles or local transcription.
 
-The current limits are 24 stored packs, 12 selected compatible packs per meeting, 120 characters/240 UTF-8 bytes per name, 32,000 characters/65,536 UTF-8 bytes per body, and 262,144 UTF-8 bytes across all stored names and bodies. Create starts at revision 1; update and delete require the exact current revision. Immediately before local transcription starts, main resolves the selected profile version and pack ID/revision pairs, rejects stale or missing selections, and freezes the resolved profile and pack bodies for that meeting. Profile selection and pack management are locked while the meeting is active.
+The current limits are 24 stored packs, 12 selected compatible packs per meeting, 120 characters/240 UTF-8 bytes per name, 32,000 characters/65,536 UTF-8 bytes per body, and 262,144 UTF-8 bytes across all stored names and bodies. Create starts at revision 1; update and delete require the exact current revision. At meeting start, main resolves the saved profile version and pack ID/revision pairs. If a saved selection cannot be read or has changed, transcription starts and Copilot asks you to review Settings. Choose the current revision or reset to General before starting another meeting.
 
 The renderer holds pack bodies only in its narrow local management library and form. They never enter ongoing Assist status or Review-context summaries; those DTOs contain only the profile's public identity and each selected pack's category, name, and byte count. Selection and editing send nothing to ChatGPT.
 
 ### Using Copilot
 
-Open **Copilot** in the toolbar to ask about the meeting. Opening, reviewing, or dismissing it sends nothing. It becomes send-eligible only while a meeting session is active, at least one finalized segment is available, ChatGPT is selected and connected with a compatible model, the question is non-empty, the exact current disclosure has been accepted for that meeting, and the main-owned provider-context preview is not blocked.
+Open **Copilot** in the toolbar and choose **Send to ChatGPT** after writing a question. Text questions need at least one finalized segment. Screenshot analysis requires an active meeting and a model with image support.
 
-**Review context** optionally shows a read-only transcript snapshot in the exact text/timestamp/label shape used for provider input, plus a content-free profile/pack summary and request-size preview; **Return to question** closes that inspection view without selecting or caching it. Every explicit Send preflight asks main to freeze a fresh one-use exact request pack, then consumes that same object without silently resnapshotting. Main caps its transcript portion at the most recent 48 finalized segments, 15 minutes, and 12,000 original-transcript characters. The request-size preview reports the profile, selected pack names/categories and component byte counts without including private bodies in renderer status. If the complete serialized provider context exceeds 65,536 UTF-8 bytes, preview and Send fail closed before any provider request.
+**Context** shows a read-only transcript snapshot with the profile, selected packs, and request-size preview. Every explicit Send preflight asks main to freeze a fresh one-use exact request pack, then consumes that same object without silently resnapshotting. Main caps its transcript portion at the most recent 48 finalized segments, 15 minutes, and 12,000 original-transcript characters. The request-size preview reports the profile, selected pack names/categories and component byte counts without including private bodies in renderer status. If the complete serialized provider context exceeds 65,536 UTF-8 bytes, preview and Send fail closed before any provider request.
 
-For the consent-gated Send only, the provider input projects the shown built-in profile's name, version, response style, limitations, and app guidance; each meeting-start-selected pack's category, name, and body; and finalized transcript text, timestamps, and anonymous speaker/source labels. The only user-authored request field is the explicit question, including when it began as a profile quick-action prefill. Raw audio, provisional text, local translations, unselected packs, local pack IDs/revisions, internal segment IDs/revisions, language/track metadata, manual renderer-only speaker aliases, and prior ChatGPT conversations are excluded. Authentication remains entirely inside Codex.
+For each explicit Send or Analyze screenshot action, the structured request includes the shown built-in profile, the packs selected at meeting start, and original finalized transcript text with timestamps and anonymous speaker/source labels. The structured request omits raw audio, provisional text, local translations, unselected packs, internal IDs and revisions, language and track metadata, manual speaker aliases, and prior ChatGPT conversations. Analyze screenshot also sends one image of the display containing the overlay. The image includes anything visible on that display, including other apps or open conversations. It uses a preset question and preserves the user's draft. Codex manages authentication.
 
-Only one assistance request can run at a time. There is no application-level queue or repeated turn. Each request has a 20-second hard timeout, a 32,768-byte accepted-text cap, a five-second minimum request interval, and a six-request meeting cap. Codex may retry a transient connection to the same OpenAI service internally. **Cancel** aborts assistance without stopping local transcription. Starting another meeting, stopping the active meeting, changing provider mode, revoking consent, or signing out also cancels provider work and clears the meeting-scoped context or consent as appropriate.
+Only one assistance request can run at a time. There is no application-level queue or repeated turn. Each request has a 20-second hard timeout, a 32,768-byte accepted-text cap, a five-second minimum request interval, and a six-request meeting cap. Codex may retry a transient connection to the same OpenAI service internally. **Cancel** aborts assistance without stopping local transcription. Starting another meeting, stopping the active meeting, changing provider mode, or signing out cancels provider work. Disabling the screenshot shortcut cancels a pending send from the shortcut.
 
-The result is kept separate from `TranscriptStore`; it never inserts, replaces, or exports transcript text. Request/session/context-revision/sequence checks drop late, superseded, out-of-order, or cross-meeting events. The renderer does not treat the IPC request reply as proof that the separately streamed events have arrived: it waits up to two seconds for the strictly accepted terminal event. If that local delivery-integrity check times out, retry stays blocked for the same context revision so a very late old request cannot attach to a new question; the next finalized segment or a new meeting safely clears the block. A new final after the pack is frozen does not mutate or invalidate that request; the UI identifies the answer as using an earlier context revision. Another question obtains a fresh pack, and meeting start/end clears any unused one. Each Send uses an ephemeral Codex thread. Provider deltas are buffered until the completed agent item agrees, then rendered only as **Suggested response**. A tool, file, command, server-request, or mismatched completion fails closed.
+The result is kept separate from `TranscriptStore`; it never inserts, replaces, or exports transcript text. Request/session/context-revision/sequence checks drop late, superseded, out-of-order, or cross-meeting events. The renderer does not treat the IPC request reply as proof that the separately streamed events have arrived: it waits up to two seconds for the strictly accepted terminal event. If that local delivery-integrity check times out, retry stays blocked for the same context revision so a very late old request cannot attach to a new question; the next finalized segment or a new meeting safely clears the block. A new final after the pack is frozen does not mutate or invalidate that request; the UI identifies the answer as using an earlier context revision. Another question obtains a fresh pack, and meeting start/end clears any unused one. Each Send uses an ephemeral Codex thread. Provider deltas are buffered until the completed agent item agrees, then shown as the Copilot response. A tool, file, command, server-request, or mismatched completion fails closed.
 
 When the operating system accepts it, the global **Ctrl/Cmd+Shift+A** shortcut only reveals the window and focuses the Assist entry point. It never starts capture or submits a request; the in-window control remains available if the shortcut is reserved by the operating system. Within the question field, **Ctrl/Cmd+Enter** submits only when every normal Send condition is already satisfied; editable controls and dialogs retain their normal keyboard behavior elsewhere.
 
-Usage counts against the connected ChatGPT plan rather than a separately billed API key. The Copilot privacy page in Settings opens the fixed Privacy, Data controls, and Usage pages and do not hardcode a price. The pinned App Server initialized successfully with an isolated signed-out state, returned its model catalog, and created an ephemeral no-tool thread in this workspace; browser sign-in and a live model response were not performed. The Assist runtime remains unverified on macOS hardware.
+Usage counts against the connected ChatGPT plan. Copilot privacy in Settings links to Privacy, Data controls, and Usage. In an isolated signed-out test, the pinned App Server initialized, returned its model catalog, and created an ephemeral thread with tools disabled. Signed macOS build `0.11.0.7` completed an authenticated Copilot screenshot request.
 
 ## Local post-meeting debrief
 
@@ -221,7 +236,7 @@ pnpm start
 MEETING_TRANSCRIBER_FAKE=1 MEETING_TRANSCRIBER_FAKE_ASSIST=1 pnpm start
 ```
 
-These flags are ignored in a packaged app. The fake provider reports configured, still requires the meeting-scoped consent checkbox, and emits only the suggestion channel. After the first bounded audio packet, the fake sidecar emits a finalized segment while the session remains active. Manual Review is optional; Send freezes the one-use pack automatically.
+These flags are ignored in a packaged app. The fake provider reports configured and emits only the suggestion channel after an explicit request. After the first bounded audio packet, the fake sidecar emits a finalized segment while the session remains active. Manual Review is optional; Send freezes the one-use pack automatically.
 
 ## Speaker labels and renaming
 
@@ -254,9 +269,10 @@ Open **Settings** to choose a default transcript folder. The native directory pi
 
 ### macOS
 
-- Meeting audio captures all computer output through Electron's CoreAudio Tap loopback, regardless of the meeting app. This source requires macOS 15 or newer. Chromium uses psiu’s own window for its required video track. psiu immediately stops that track and never opens the Mac display. The microphone remains a separate source.
+- Meeting audio captures all computer output through Electron's CoreAudio Tap loopback, regardless of the meeting app. This source requires macOS 15 or newer. A dedicated audio window supplies its own frame for Chromium's required video track and immediately stops that track. The microphone and Copilot screenshots have separate permissions.
 - With both sources selected, the microphone explicitly requests and verifies all-system echo cancellation. This reduces external-app playback leaking through the speakers into the **You** track. If unsupported, the microphone status advises headphones; permission/device failures are still surfaced. Microphone-only capture uses ordinary echo cancellation. For videos without your own commentary, leave **Your microphone** off.
-- Choose **Review permissions** before the first meeting. **Allow microphone** requests native Microphone access. **Check access** briefly opens the selected sound output and discards the audio. A checkmark appears when audio reaches psiu. After a denial, **Open Settings** takes you to the relevant privacy pane. For meeting audio, enable psiu under **System Audio Recording Only** in **Screen & System Audio Recording**. Return to psiu to verify access. If macOS asks you to quit and reopen psiu, do so.
+- On **Meeting setup**, **Allow microphone** opens the native permission prompt. **Check audio** opens the selected sound output briefly and discards the audio. If system audio access is off, enable psiu under **System Audio Recording Only** in **Screen & System Audio Recording**, then check it again.
+- The **Copilot screenshots** row opens the same macOS pane. Enable psiu for screen recording, using **Add** and **Show psiu in Finder** if needed. psiu rechecks when you return. If macOS needs a restart, choose **Reopen psiu** from Meeting setup. The readiness check uses the system permission status without taking a screenshot. [Apple’s screen and audio access guide](https://support.apple.com/en-euro/guide/mac-help/mchld6aa7d23/27/mac/27)
 - Packaging includes `NSMicrophoneUsageDescription` and `NSAudioCaptureUsageDescription` usage strings.
 - On the same macOS version, psiu shows a successful system-audio check as **Previously checked** after an app update. A failed access attempt clears that saved result. The next meeting still needs the normal Start confirmation and audio access.
 - On October 22, 2026, the installed modified v0.11.0 app on macOS 26.5 / Apple M5 Pro completed a 30-second system-only test after native approval and a full quit/reopen. Synthetic English played through `afplay` appeared as English and Portuguese in the same **Meeting audio** row, with **Your microphone** disabled, and capture stopped cleanly. A subsequent 42-second run showed both sources **Capturing**, produced the bilingual system-audio output, and stopped cleanly with both sources **Ready to start**. **Save copy…** exported both complete texts through the native dialog as Markdown, English first and Portuguese below. Spoken microphone transcription, meeting-client coverage, autosave, and a one-hour session remain separate checks.
@@ -275,11 +291,11 @@ The same fail-closed rule now covers a source that never emits or later stalls, 
 - Speaker embeddings are biometric-derived data. They remain in memory only, are not logged or exported, and reset at meeting end.
 - Transcript/audio payloads are not written to application logs.
 - Copy and save operations export finalized transcript text only.
-- Hosted assistance is Off by default. Provider/profile selection, private-context management, setup, and context review send no meeting content; only an explicit consent-gated Send can transmit the shown built-in profile, meeting-start-selected private packs, bounded finalized transcript, and question.
+- Hosted assistance is Off by default. Provider setup, context selection, and Context review send no meeting content. Each Send to ChatGPT or Analyze screenshot action can share the selected profile, private packs, finalized transcript, and question. Analyze screenshot includes one bounded image.
 - Assistance output and state remain separate from the transcript, copy, Markdown export, and automatic-save paths.
 - The local debrief uses finalized original text only and does not enter the provider, authentication, consent, meeting-profile, or private-context path. Its context and renderer edits are memory-only until explicit Markdown export.
 - The overlay defaults to an accessible opaque mode. Private mode is an explicit non-guarantee privacy aid; it is never described as hidden from meeting software or invisible to capture.
-- The overlay receives only two bounded finalized segments and the latest bounded suggestion. It receives no raw audio, draft transcript, private-pack body, authentication data, provider question, or provider-send capability.
+- The overlay holds the live workspace. Settings receives only application and window preferences, the model catalogue, and local provider and context management.
 - Starting a successful new meeting replaces the current in-memory transcript. A failed model or permission retry restores the prior transcript, but text worth retaining should still be saved before another meeting.
 
 ## Validation
@@ -297,6 +313,6 @@ The safe-storage command is a real Windows Electron/DPAPI private-context smoke 
 
 The unit and contract suites cover streaming resampling and packet timing, transcript revision reconciliation, anonymous-speaker aliases and Markdown export, backend protocol validation, settings allowlists and atomic persistence, tray state/actions/timing, Windows and macOS login-item policy, close/minimize policy, main-owned transcript files, platform gating, backend launch selection, session state transitions, immutable meeting-profile selection, encrypted context-pack revisions and limits, content-free request previews, finalized-context replacement/bounds, Assist protocol identity, provider cancellation/backpressure, consent boundaries, renderer stale-result isolation, the three-region responsive workspace, per-start permission dialog, overlay state/projection bounds, persisted-settings schema, independent shortcut registration/retry/reset, IPC/window hardening, display recovery, debrief session lifecycle and revision replacement, deterministic extraction and evidence limits, renderer edit/provenance rules, source validation, independent clear actions, and bounded copy/export.
 
-The v0.6.0 Windows manual runtime acceptance passed in an isolated source app at 1440, 1120, 880, and 760-pixel widths with no workspace overflow. It verified the separate focused permission dialog, rendered Ready/Private/Accessible overlay states, the exact main-owned private-mode disclosure, 80% opacity with content protection and Windows taskbar exclusion, persisted settings after restart, non-persisted click-through with Show recovery, and restoration to opacity 1 with content protection/taskbar exclusion disabled in Accessible mode. Some non-recovery accelerators were reserved by the operating system and were truthfully reported as unavailable while independent shortcuts remained usable. No authenticated ChatGPT request has been run for v0.11.0. The short macOS system-audio translation and combined-source observations are recorded above; spoken microphone transcription and sustained capture remain unverified. Actual macOS `safeStorage`, keyring, menu-bar, login-item, content protection, always-on-top, global-shortcut, overlay, and Assist behavior remains In Review until run on hardware.
+The v0.6.0 Windows manual runtime acceptance passed in an isolated source app at 1440, 1120, 880, and 760-pixel widths with no workspace overflow. It verified the separate focused permission dialog, rendered Ready/Private/Accessible overlay states, the exact main-owned private-mode disclosure, 80% opacity with content protection and Windows taskbar exclusion, persisted settings after restart, non-persisted click-through with Show recovery, and restoration to opacity 1 with content protection/taskbar exclusion disabled in Accessible mode. Some non-recovery accelerators were reserved by the operating system and were truthfully reported as unavailable while independent shortcuts remained usable. The short macOS system-audio translation and combined-source observations are recorded above. Spoken microphone transcription and sustained capture remain open. Broader macOS hardware coverage is still in review for `safeStorage`, keyring, menu bar, login items, content protection, always-on-top, global shortcuts, the overlay, and Copilot.
 
 The v0.7.0 local debrief core passed 30 focused tests before integration. A synthetic 60-minute, 4,000-segment Windows benchmark extracted the bounded result in about 65 ms and reported partial when an evidence limit was reached. The Windows implementation has local validation, but this benchmark does not establish real-meeting debrief quality. A real 60-minute meeting still needs accuracy, speaker-attribution, false-positive, and exported-file privacy review. Actual macOS debrief lifecycle, editing, source navigation, copy, and export behavior also remains In Review. A live ChatGPT request is neither used nor relevant to the local debrief path.

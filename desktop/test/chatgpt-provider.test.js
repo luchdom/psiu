@@ -43,6 +43,35 @@ test("ChatGPT status exposes plan and compatible model but never account identit
   assert.doesNotMatch(JSON.stringify(status), /PRIVATE_EMAIL_CANARY|PRIVATE_ACCOUNT_CANARY/);
 });
 
+test("a late catalogue page for a previous account cannot replace the current model list", async () => {
+  let nextAccount = false;
+  let startedPage;
+  let releasePage;
+  const oldPageStarted = new Promise((resolve) => { startedPage = resolve; });
+  const oldPage = new Promise((resolve) => { releasePage = resolve; });
+  const client = new MockClient(async (method, params) => {
+    if (method === "account/read") return { account: { type: "chatgpt", planType: "plus" } };
+    if (method !== "model/list") throw new Error("Unexpected request.");
+    if (params.cursor === "previous-page") {
+      startedPage();
+      return oldPage;
+    }
+    assert.equal(params.cursor, undefined, "the obsolete catalogue may not request another page");
+    return nextAccount ? { data: [model("new-account-model", "New", true)] }
+      : { data: [model("old-account-model", "Old", true)], nextCursor: "previous-page" };
+  });
+  const provider = new ChatGPTProvider({ client, workspacePath: "C:\\private-workspace" });
+  const oldStatus = provider.getStatus();
+  await oldPageStarted;
+  nextAccount = true;
+  client.emit("notification", { method: "account/updated" });
+  assert.deepEqual((await provider.getStatus()).models.map(({ id }) => id), ["new-account-model"]);
+  releasePage({ data: [model("old-account-page-two", "Old page two", false)], nextCursor: "stale-cursor" });
+  assert.deepEqual((await oldStatus).models, []);
+  assert.deepEqual((await provider.getStatus()).models.map(({ id }) => id), ["new-account-model"]);
+  assert.equal(client.requests.filter(({ method }) => method === "model/list").length, 3);
+});
+
 test("Off-mode status can inspect local sign-in state without listing models", async () => {
   const client = new MockClient(async (method) => {
     if (method === "account/read") return { account: { type: "chatgpt", email: null, planType: "pro" } };

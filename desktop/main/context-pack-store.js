@@ -148,7 +148,7 @@ export function createContextPackStore({
 
   async function resolveSelection(value) {
     return exclusively(async () => {
-      const selection = normalizeSelection(value);
+      const selection = normalizeContextPackSelection(value);
       const state = await readState();
       const byId = new Map(state.items.map((item) => [item.id, item]));
       const resolved = selection.map((reference) => {
@@ -329,7 +329,7 @@ function normalizeDelete(value) {
   };
 }
 
-function normalizeSelection(value) {
+export function normalizeContextPackSelection(value) {
   if (!Array.isArray(value) || value.length > CONTEXT_PACK_LIMITS.maxSelectedItems) {
     throw invalidSelectionError();
   }

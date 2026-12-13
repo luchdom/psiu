@@ -17,6 +17,7 @@ import {
   systemPreferences,
   Tray
 } from "electron";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { existsSync, statSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -33,10 +34,15 @@ import {
   getWindowMinimizeAction
 } from "./close-lifecycle.js";
 import { createBackendStartOptions, validateRendererSettingsPatch } from "./desktop-policy.js";
-import { audioSettingsUrl, authorizeCapturePermission, hasCapturePermission, microphoneAccessStatus } from "./capture-permissions.js";
+import {
+  audioSettingsUrl, authorizeCapturePermission, createSetupAudioProbe, hasCapturePermission,
+  microphoneAccessStatus, readLegacySystemAudioCheck, screenAccessStatus
+} from "./capture-permissions.js";
+import { createMacAudioHost } from "./mac-audio-host.js";
 import { loadModelCatalog } from "./model-catalog.js";
 import {
   DEFAULT_SETTINGS,
+  UNAVAILABLE_COPILOT_CONTEXT,
   createSettingsStore
 } from "./settings-store.js";
 import {
@@ -48,6 +54,7 @@ import {
 import {
   isExactRendererFrame,
   isExactRendererIpcEvent,
+  isExactRendererPermissionRequest,
   isTrustedRendererPermissionRequest,
   isTrustedFileOrigin,
   supportsSystemAudio
@@ -76,12 +83,14 @@ import {
 import { createOverlayController, OverlayControllerError } from "./overlay-controller.js";
 import { createOverlaySettingsStore } from "./overlay-settings-store.js";
 import { createShortcutRegistry } from "./shortcut-registry.js";
+import { captureOverlayScreenshot } from "./copilot-screenshot.js";
 import { DebriefContextBuffer } from "./debrief-context.js";
 import {
   DEBRIEF_SECTION_IDS,
   extractLocalDebrief
 } from "./debrief-extractor.js";
 import {
+  RUNTIME_INTERRUPTION_REASONS,
   RuntimeLifecycleError,
   createRuntimeLifecycleCoordinator
 } from "./runtime-lifecycle.js";
@@ -91,9 +100,13 @@ const projectRoot = path.resolve(currentDirectory, "..", "..");
 const rendererEntry = path.join(projectRoot, "desktop", "renderer", "index.html");
 const rendererUrl = pathToFileURL(rendererEntry).href;
 const preloadEntry = path.join(projectRoot, "desktop", "preload", "index.cjs");
-const overlayRendererEntry = path.join(projectRoot, "desktop", "renderer", "overlay.html");
-const overlayRendererUrl = pathToFileURL(overlayRendererEntry).href;
-const overlayPreloadEntry = path.join(projectRoot, "desktop", "preload", "overlay.cjs");
+const settingsRendererUrl = `${rendererUrl}?surface=settings`;
+const SETTINGS_SECTIONS = new Set([
+  "meeting-setup-heading", "engine-settings-heading", "provider-settings-heading",
+  "copilot-context-settings-heading", "sharing-settings-heading", "app-behavior-settings-heading",
+  "overlay-settings-heading",
+  "translation-settings-heading", "speaker-settings-heading", "saving-settings-heading"
+]);
 const applicationIcon = path.join(projectRoot, "desktop", "build", "icon.png");
 const backendRoot = app.isPackaged
   ? path.join(process.resourcesPath, "backend")
@@ -166,6 +179,8 @@ const PUBLIC_ERROR_MESSAGES = new Set([
 ]);
 
 let mainWindow = null;
+let settingsWindow = null;
+let pendingSettingsSection = null;
 let allowWindowClose = false;
 let quitRequested = false;
 let hideNextWindowOnReady = isHiddenLaunch(process.argv);
@@ -179,12 +194,23 @@ let overlayController = null;
 let overlaySettingsStore = null;
 let shortcutRegistry = null;
 let displayRecoveryTimer = null;
-let fakeAssistConsent = null;
 let desktopBootstrapReady = false;
 let pendingWindowShow = null;
+const setupAudioProbe = createSetupAudioProbe();
+let macAudioHost = null;
+let macCaptureAuthorization = null;
+let pendingMeetingSettingsUpdates = 0;
+let audioChecks;
+let workspaceAssistOperation = null;
+let assistCancelGeneration = 0;
+let screenshotShortcutTicket = null;
+let screenshotShortcutEnabled = false;
+let screenshotShortcutPreferenceRevision = 0;
+let assistContextUnavailable = false;
 let settings = { ...DEFAULT_SETTINGS };
 let modelCatalog = null;
 let meetingInProgress = false;
+let activeAudioSources = null;
 let successfulStop = false;
 let lastSessionStopReason = null;
 
@@ -235,28 +261,28 @@ backend.on("event", (event) => {
     assistController?.ingest(event);
   }
   if (event.type === "session_stopped") {
+    if (macCaptureAuthorization?.sessionId === event.session_id) revokeMacAudioCapture();
     finalizeLocalDebriefSession(event.session_id, event.reason ?? "unknown");
   }
   overlayController?.ingestBackendEvent(event);
   if (event.type === "session_stopped") endAssistSession(event.session_id);
   if (event.type === "session_stopped") lastSessionStopReason = event.reason ?? null;
-  if (mainWindow && !mainWindow.isDestroyed()) {
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isCrashed?.()) {
     mainWindow.webContents.send("meeting:backend-event", event);
   }
 });
 
-function createWindow() {
-  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
-  allowWindowClose = false;
+function createSettingsWindow() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) return settingsWindow;
   const startHidden = hideNextWindowOnReady;
   hideNextWindowOnReady = false;
-  mainWindow = new BrowserWindow({
-    width: 1_000,
-    height: 700,
-    minWidth: 820,
-    minHeight: 600,
+  const window = new BrowserWindow({
+    width: 880,
+    height: 680,
+    minWidth: 640,
+    minHeight: 470,
     show: false,
-    title: "psiu",
+    title: "psiu Settings",
     icon: applicationIcon,
     backgroundColor: process.platform === "darwin" ? "#00000000" : "#0b1018",
     ...(process.platform === "darwin" && {
@@ -276,98 +302,281 @@ function createWindow() {
       devTools: !app.isPackaged
     }
   });
-  const createdWindow = mainWindow;
-  runtimeLifecycle.bindMainWindow(createdWindow);
-
-  createdWindow.once("ready-to-show", () => {
-    if (mainWindow !== createdWindow) return;
-    const pending = takePendingWindowShow();
-    if (!startHidden || pending) revealMainWindow(pending ?? {});
+  settingsWindow = window;
+  window.once("ready-to-show", () => {
+    if (settingsWindow !== window || quitRequested) return;
+    if (!startHidden || pendingSettingsSection) revealSettingsWindow();
   });
-  createdWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  createdWindow.webContents.on("will-navigate", (event, navigationUrl) => {
-    if (navigationUrl !== rendererUrl) event.preventDefault();
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.on("hide", () => cancelSetupAudioProbe(window));
+  window.webContents.on("did-start-navigation", (_event, _url, isSameDocument, isMainFrame) => {
+    if (isMainFrame && !isSameDocument) cancelSetupAudioProbe(window);
   });
-  createdWindow.on("close", (event) => {
-    if (mainWindow !== createdWindow) return;
-    if (allowWindowClose) return;
+  const clearProbe = () => {
+    if (settingsWindow !== window) return;
+    macAudioHost?.abort("probe");
+    setupAudioProbe.clear();
+  };
+  window.webContents.on("did-navigate", clearProbe);
+  window.webContents.on("render-process-gone", clearProbe);
+  window.webContents.on("will-navigate", (event, navigationUrl) => {
+    if (navigationUrl !== settingsRendererUrl) event.preventDefault();
+  });
+  window.on("close", (event) => {
+    if (settingsWindow !== window || allowWindowClose || quitRequested) return;
     event.preventDefault();
-    const action = getWindowCloseAction({
-      closeBehavior: settings.closeBehavior,
-      quitRequested
-    });
-    if (action === "hide") {
-      mainWindow?.hide();
+    if (settingsAreLocked() || mainWindow?.isVisible() || getWindowCloseAction({
+      closeBehavior: settings.closeBehavior, quitRequested
+    }) === "hide") {
+      window.hide();
       return;
     }
     requestApplicationQuit();
   });
-  createdWindow.on("minimize", (event) => {
-    if (mainWindow !== createdWindow) return;
+  window.on("minimize", (event) => {
+    cancelSetupAudioProbe(window);
     if (getWindowMinimizeAction(settings) !== "hide") return;
     event.preventDefault();
-    mainWindow?.hide();
+    window.hide();
   });
-  createdWindow.on("closed", () => {
-    if (mainWindow === createdWindow) mainWindow = null;
+  window.on("closed", () => {
+    if (settingsWindow === window) {
+      clearProbe();
+      settingsWindow = null;
+    }
   });
-  void createdWindow.loadFile(rendererEntry);
-  return createdWindow;
+  void window.loadFile(rendererEntry, { query: { surface: "settings" } });
+  return window;
+}
+
+function showSettingsWindow(section = null) {
+  pendingSettingsSection = section;
+  if (!desktopBootstrapReady) {
+    hideNextWindowOnReady = false;
+    return;
+  }
+  const window = createSettingsWindow();
+  if (window.webContents.isLoadingMainFrame()) window.once("ready-to-show", revealSettingsWindow);
+  else revealSettingsWindow();
+}
+
+function revealSettingsWindow() {
+  if (!settingsWindow || settingsWindow.isDestroyed()) return;
+  if (settingsWindow.isMinimized()) settingsWindow.restore();
+  settingsWindow.show();
+  settingsWindow.focus();
+  if (pendingSettingsSection) {
+    sendRenderer(settingsWindow, "meeting:settings-section", pendingSettingsSection);
+    pendingSettingsSection = null;
+  }
+}
+
+function sendRenderer(window, channel, value) {
+  if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame()
+    || window.webContents.isCrashed?.()) return false;
+  try {
+    window.webContents.send(channel, value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function showMainWindow({ focusStart = false, focusAssist = false } = {}) {
-  if (!desktopBootstrapReady) {
-    queueWindowShow({ focusStart, focusAssist });
-    return;
+  if (!desktopBootstrapReady || !overlayController) return;
+  overlayController.show({ focus: true });
+  if (focusStart || focusAssist) {
+    pendingWindowShow = focusAssist ? ["meeting:assist-shortcut"] : ["meeting:tray-action", "focus-start"];
+    overlayController.setCompact(false);
   }
-  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (mainWindow.webContents.isLoadingMainFrame()) {
-    queueWindowShow({ focusStart, focusAssist });
-    return;
-  }
-  revealMainWindow({ focusStart, focusAssist });
+  deliverWorkspaceAction();
 }
 
-function revealMainWindow({ focusStart = false, focusAssist = false } = {}) {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
-  if (!focusStart && !focusAssist) return;
-  const signalFocus = () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      if (focusAssist) mainWindow.webContents.send("meeting:assist-shortcut");
-      else mainWindow.webContents.send("meeting:tray-action", "focus-start");
-    }
-  };
-  if (mainWindow.webContents.isLoadingMainFrame()) {
-    mainWindow.webContents.once("did-finish-load", signalFocus);
-  } else {
-    signalFocus();
+function deliverWorkspaceAction() {
+  if (pendingWindowShow && sendRenderer(mainWindow, ...pendingWindowShow)) pendingWindowShow = null;
+}
+
+function triggerScreenshotShortcut() {
+  if (workspaceAssistOperation || !settings.copilotScreenshots) return;
+  const snapshot = assistController?.getContextSnapshot();
+  if (screenshotShortcutEnabled && snapshot && mainWindow && !mainWindow.isDestroyed()) {
+    const frame = mainWindow.webContents.mainFrame;
+    const displayId = screen.getDisplayMatching(mainWindow.getBounds()).id;
+    const pending = screenshotShortcutTicket;
+    const ticket = pending && pending.expiresAt > Date.now() && pending.frame === frame
+      && pending.displayId === displayId && pending.sessionId === snapshot.sessionId
+      && isAssistDestinationCurrent(pending) ? pending : Object.freeze({
+      id: randomUUID(),
+      frame,
+      sessionId: snapshot.sessionId,
+      displayId,
+      expiresAt: Date.now() + 20_000,
+      destination: providerController,
+      accountRevision: providerController?.chatGPTProvider.accountRevision
+    });
+    screenshotShortcutTicket = ticket;
+    // Dispatch before showing or expanding the overlay on the captured display.
+    if (sendRenderer(mainWindow, "meeting:assist-screenshot-shortcut", {
+      ticket: ticket.id, cancelGeneration: assistCancelGeneration
+    })) return;
+    screenshotShortcutTicket = null;
   }
+  pendingWindowShow = ["meeting:assist-screenshot-shortcut", {
+    error: screenshotShortcutEnabled ? "Start transcription before using the screenshot shortcut."
+      : "Enable the screenshot shortcut in Settings, or choose Analyze screenshot here."
+  }];
+  overlayController?.setCompact(false);
+  showMainWindow();
 }
 
-function queueWindowShow({ focusStart = false, focusAssist = false } = {}) {
-  pendingWindowShow = {
-    focusStart: focusStart || pendingWindowShow?.focusStart === true,
-    focusAssist: focusAssist || pendingWindowShow?.focusAssist === true
-  };
-}
-
-function takePendingWindowShow() {
-  const pending = pendingWindowShow;
-  pendingWindowShow = null;
-  return pending;
+function disableScreenshotShortcut() {
+  screenshotShortcutEnabled = false;
+  screenshotShortcutTicket = null;
+  if (workspaceAssistOperation?.usesShortcut) cancelWorkspaceAssist();
 }
 
 function requestTrayStop() {
+  cancelWorkspaceAssist();
   if (!mainWindow || mainWindow.isDestroyed()) return;
   mainWindow.webContents.send("meeting:tray-action", "stop");
 }
 
+function cancelWorkspaceAssist() {
+  assistCancelGeneration += 1;
+  screenshotShortcutTicket = null;
+  const pending = workspaceAssistOperation && !workspaceAssistOperation.canceled;
+  if (pending) workspaceAssistOperation.canceled = true;
+  return Boolean(assistController?.cancel("canceled") || pending);
+}
+
+function notifyWorkspaceAssistCanceled() {
+  cancelWorkspaceAssist();
+  sendRenderer(mainWindow, "meeting:assist-cancel-shortcut", assistCancelGeneration);
+}
+
+function isAssistDestinationCurrent({ destination, accountRevision }) {
+  return destination === providerController
+    && accountRevision === providerController?.chatGPTProvider.accountRevision;
+}
+
+async function requestWorkspaceAssist(event, value, { cancelGeneration, screenshot = false, ticketId }) {
+  if (cancelGeneration !== assistCancelGeneration) {
+    return { ok: false, canceled: true, error: "The Copilot request was canceled." };
+  }
+  if (workspaceAssistOperation || assistController?.inFlight) {
+    return { ok: false, error: "Wait for the current Copilot request to finish." };
+  }
+  const workspace = mainWindow;
+  const controller = assistController;
+  const context = controller?.frozenContextForRequest;
+  const sessionId = controller?.getContextSnapshot()?.sessionId;
+  if (!context || !sessionId || context.sessionId !== sessionId) {
+    return { ok: false, error: "Start transcription and try again." };
+  }
+  if (assistContextUnavailable) return { ok: false, error: unavailableCopilotContext };
+  if (screenshot && !settings.copilotScreenshots) {
+    return { ok: false, error: "Screenshots are off for this meeting." };
+  }
+  if (!screenshot && context.segments.length === 0) {
+    return { ok: false, error: "Wait for finalized transcript text before asking a question." };
+  }
+  const fake = isDevelopmentFakeAssistEnabled();
+  if (!fake && settings.providerMode !== "chatgpt") {
+    return { ok: false, error: "Connect ChatGPT in Settings before requesting assistance." };
+  }
+  const displayId = screenshot ? screen.getDisplayMatching(workspace.getBounds()).id : null;
+  if (ticketId !== undefined) {
+    const ticket = screenshotShortcutTicket;
+    if (typeof ticketId !== "string" || ticket?.id !== ticketId) {
+      return { ok: false, error: "The screenshot shortcut expired. Try again." };
+    }
+    screenshotShortcutTicket = null;
+    if (!screenshot || ticket.expiresAt <= Date.now() || ticket.frame !== event.senderFrame || ticket.sessionId !== sessionId
+      || ticket.displayId !== displayId || !isAssistDestinationCurrent(ticket)
+      || !screenshotShortcutEnabled) {
+      return { ok: false, error: "The screenshot shortcut expired. Try again." };
+    }
+  }
+
+  const request = normalizeRendererAssistRequest(value);
+  const operation = {
+    canceled: false,
+    usesShortcut: ticketId !== undefined,
+    destination: providerController,
+    accountRevision: providerController?.chatGPTProvider.accountRevision
+  };
+  const modelPreference = settings.providerModel;
+  let modelId;
+  workspaceAssistOperation = operation;
+  function assertCurrent({ model } = {}) {
+    if (operation.canceled || workspaceAssistOperation !== operation || !isAssistDestinationCurrent(operation)
+      || cancelGeneration !== assistCancelGeneration
+      || mainWindow !== workspace || !isTrustedIpcEvent(event) || controller !== assistController
+      || controller.getContextSnapshot()?.sessionId !== sessionId || assistContextUnavailable
+      || (!fake && settings.providerMode !== "chatgpt") || settings.providerModel !== modelPreference
+      || (model !== undefined && model !== modelId)
+      || (ticketId !== undefined && !screenshotShortcutEnabled)
+      || (screenshot && (!screen.getAllDisplays().some((display) => display.id === displayId)
+        || screen.getDisplayMatching(workspace.getBounds()).id !== displayId
+        || (model !== undefined && !fake && process.platform === "darwin"
+          && systemPreferences.getMediaAccessStatus("screen") !== "granted")))) {
+      throw Object.assign(new Error("The Copilot request was canceled."), { code: "provider_request_aborted" });
+    }
+  }
+
+  try {
+    const preview = buildRendererRequestPreview(context);
+    if (preview?.blocked) return { ok: false, error: preview.reason };
+    const { provider } = await getRendererAssistStatus();
+    if (!provider.configured || !provider.model?.id || provider.mode !== "chatgpt"
+      || provider.authState !== "signed_in" || provider.runtimeState !== "ready") {
+      return { ok: false, error: "Check the ChatGPT connection and model in Settings." };
+    }
+    modelId = provider.model.id;
+    assertCurrent();
+    if (screenshot && provider.model.supportsImages === false) {
+      return { ok: false, error: "Choose a ChatGPT model with image support in Settings." };
+    }
+    const attachment = !screenshot ? null : fake ? developmentScreenshot(displayId)
+      : await captureOverlayScreenshot({ desktopCapturer, screen, window: workspace, platform: process.platform, systemPreferences });
+    assertCurrent();
+    if ((attachment && attachment.displayId !== displayId) || controller.frozenContextForRequest !== context) {
+      return { ok: false, error: "The display or meeting context changed. Try again." };
+    }
+    if (attachment) {
+      sendRenderer(workspace, "meeting:assist-screenshot-received", { sessionId });
+      if (!overlayController?.getStatus().overlay.visible) overlayController?.show({ focus: false });
+    }
+    const approval = Object.freeze({ context, disclosureVersion: PROVIDER_DISCLOSURE_VERSION, model: modelId, assertCurrent });
+    const result = await controller.request(request, { approval, screenshot: attachment?.dataUrl });
+    return { ok: true, result };
+  } catch (error) {
+    if (error?.code === "screenshot_permission_denied") {
+      return { ok: false, error: "Screen access changed. Review Meeting setup before your next meeting." };
+    }
+    if (error?.code === "screenshot_unavailable") {
+      return { ok: false, error: "psiu could not take a screenshot of this display." };
+    }
+    if (error?.code === "provider_request_aborted" || operation.canceled) {
+      return { ok: false, canceled: true, error: "The Copilot request was canceled." };
+    }
+    return { ok: false, error: assistRequestError(error) };
+  } finally {
+    if (workspaceAssistOperation === operation) workspaceAssistOperation = null;
+  }
+}
+
+function developmentScreenshot(displayId) {
+  const sample = nativeImage.createFromBitmap(Buffer.from([
+    162, 214, 89, 255, 75, 139, 38, 255,
+    67, 100, 53, 255, 187, 221, 137, 255
+  ]), { width: 2, height: 2 });
+  return { displayId, dataUrl: `data:image/jpeg;base64,${sample.toJPEG(80).toString("base64")}` };
+}
+
 function requestApplicationQuit() {
   quitRequested = true;
+  cancelWorkspaceAssist();
   void closeCoordinator.request({ quit: true });
 }
 
@@ -405,8 +614,14 @@ function createProviderBoundary() {
   providerController = new ProviderController({
     chatGPTProvider: new ChatGPTProvider({ client, workspacePath })
   });
-  providerController.configure({ mode: settings.providerMode });
+  providerController.configure({ mode: settings.providerMode, model: settings.providerModel });
+  let accountRevision = providerController.chatGPTProvider.accountRevision;
   providerController.on("status-changed", () => {
+    const current = providerController?.chatGPTProvider.accountRevision;
+    if (current !== accountRevision) {
+      accountRevision = current;
+      notifyWorkspaceAssistCanceled();
+    }
     void publishProviderStatusChanged();
   });
 }
@@ -436,14 +651,14 @@ async function createOverlayBoundary() {
     BrowserWindow: RuntimeAwareOverlayWindow,
     screen,
     platform: process.platform,
-    rendererEntry: overlayRendererEntry,
-    rendererUrl: overlayRendererUrl,
-    preloadEntry: overlayPreloadEntry,
+    rendererEntry,
+    rendererUrl,
+    preloadEntry,
     icon: applicationIcon,
     settingsStore: overlaySettingsStore,
-    showWorkspace: () => showMainWindow(),
+    showWorkspace: () => showSettingsWindow(),
     focusAssist: () => showMainWindow({ focusAssist: true }),
-    cancelAssist: () => assistController?.cancel("canceled"),
+    cancelAssist: cancelWorkspaceAssist,
     shouldAllowClose: () => quitRequested || allowWindowClose,
     onStatusChange: sendOverlayStatusToWorkspace
   });
@@ -453,7 +668,25 @@ async function createOverlayBoundary() {
 
 function RuntimeAwareOverlayWindow(options) {
   const window = new BrowserWindow(options);
-  runtimeLifecycle.bindOverlayWindow(window);
+  mainWindow = window;
+  runtimeLifecycle.bindMainWindow(window);
+  window.webContents.on("did-finish-load", deliverWorkspaceAction);
+  window.webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+    if (!isMainFrame || isSameDocument) return;
+    cancelWorkspaceAssist();
+    if (!quitRequested && (meetingInProgress || runtimeLifecycle.isCaptureAttemptPending())) {
+      void runtimeLifecycle.handleUnsafeInterruption(RUNTIME_INTERRUPTION_REASONS.mainNavigated);
+    }
+  });
+  window.on("closed", () => {
+    if (mainWindow !== window) return;
+    mainWindow = null;
+    cancelWorkspaceAssist();
+    if (!quitRequested && (meetingInProgress || runtimeLifecycle.isCaptureAttemptPending())) {
+      void runtimeLifecycle.handleUnsafeInterruption(RUNTIME_INTERRUPTION_REASONS.mainProcessGone);
+    }
+  });
+  window.webContents.on("render-process-gone", cancelWorkspaceAssist);
   return window;
 }
 
@@ -463,7 +696,7 @@ function createShortcutBoundary() {
     handlers: {
       showHide: () => overlayController?.toggleVisibility(),
       focusAssist: () => showMainWindow({ focusAssist: true }),
-      cancelAssist: () => assistController?.cancel("canceled"),
+      cancelAssist: notifyWorkspaceAssistCanceled,
       opacityUp: () => {
         void overlayController?.adjustOpacity("up").catch(() => {});
       },
@@ -476,7 +709,13 @@ function createShortcutBoundary() {
         } catch {
           // The visible shortcut status explains why recovery is unavailable.
         }
-      }
+      },
+      compactOverlay: () => {
+        if (!overlayController) return;
+        if (!overlayController.getStatus().overlay.visible) overlayController.show({ focus: true });
+        overlayController.toggleCompact();
+      },
+      screenshotAssist: triggerScreenshotShortcut
     }
   });
   updateShortcutStatus(shortcutRegistry.registerAll());
@@ -488,12 +727,17 @@ function updateShortcutStatus(status) {
 }
 
 function sendOverlayStatusToWorkspace(status) {
-  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isLoadingMainFrame()) return;
-  try {
-    mainWindow.webContents.send("meeting:overlay-status", status);
-  } catch {
-    // Companion status is informational and does not affect capture.
-  }
+  sendRenderer(mainWindow, "meeting:overlay-status", status);
+  sendRenderer(settingsWindow, "meeting:overlay-status", windowPreferenceStatus(status));
+}
+
+function windowPreferenceStatus({ version, overlay, settings: preferences, disclosure, shortcuts }) {
+  return { version, overlay, settings: preferences, disclosure, shortcuts };
+}
+
+function settingsChanged() {
+  sendRenderer(mainWindow, "meeting:settings-refresh");
+  sendRenderer(settingsWindow, "meeting:settings-refresh");
 }
 
 async function refreshOverlayProviderState() {
@@ -505,8 +749,7 @@ async function refreshOverlayProviderState() {
     overlayController.setProviderStatus({
       mode: settings.providerMode,
       configured: false,
-      consentGranted: false,
-      inFlight: false
+        inFlight: false
     });
   }
 }
@@ -521,17 +764,13 @@ async function publishProviderStatusChanged() {
       configured: false,
       authState: "unavailable",
       runtimeState: "unavailable",
-      consentGranted: false,
-      inFlight: false
+        inFlight: false
     };
   }
   overlayController?.setProviderStatus(provider);
-  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isLoadingMainFrame()) return;
-  try {
-    mainWindow.webContents.send("meeting:provider-status-changed", provider);
-  } catch {
-    // Provider status is advisory; renderer recovery can request it again.
-  }
+  if (provider.mode !== "chatgpt" || provider.authState !== "signed_in") cancelWorkspaceAssist();
+  sendRenderer(mainWindow, "meeting:provider-status-changed", provider);
+  sendRenderer(settingsWindow, "meeting:provider-status-changed", provider);
 }
 
 function scheduleOverlayPlacementRecovery() {
@@ -562,7 +801,8 @@ function isDevelopmentFakeAssistEnabled() {
 }
 
 function startAssistSession(sessionId, sessionContext = null) {
-  fakeAssistConsent = null;
+  cancelWorkspaceAssist();
+  assistContextUnavailable = sessionContext === null;
   try {
     providerController?.startSession(sessionId);
   } catch {
@@ -574,10 +814,12 @@ function startAssistSession(sessionId, sessionContext = null) {
     assistController = null;
   }
   void refreshOverlayProviderState();
+  settingsChanged();
 }
 
 function endAssistSession(sessionId) {
-  fakeAssistConsent = null;
+  cancelWorkspaceAssist();
+  assistContextUnavailable = false;
   try {
     assistController?.endSession(sessionId);
   } catch {
@@ -589,11 +831,12 @@ function endAssistSession(sessionId) {
     // Provider cleanup cannot change local finalization.
   }
   void refreshOverlayProviderState();
+  settingsChanged();
 }
 
 function sendAssistEvent(event) {
   overlayController?.ingestAssistEvent(event);
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isCrashed?.()) return;
   try {
     mainWindow.webContents.send("meeting:assist-event", event);
   } catch {
@@ -650,9 +893,12 @@ function finalizeLocalDebriefSession(sessionId, reason) {
 async function closeWindowSafely({ shouldQuit }) {
   const windowToClose = mainWindow;
   const debriefSessionId = getLocalDebriefSessionId();
+  if (macCaptureAuthorization && !macCaptureAuthorization.used) revokeMacAudioCapture();
   if (windowToClose && !windowToClose.isDestroyed()) {
     await waitForRendererCloseReady(windowToClose);
   }
+  revokeMacAudioCapture();
+  macAudioHost?.abort("probe");
 
   return finalizeCloseLifecycle({
     stopBackend: async () => {
@@ -668,6 +914,7 @@ async function closeWindowSafely({ shouldQuit }) {
         // could update main-owned state. A reopened macOS window must start
         // from an unlocked lifecycle with no stale autosave ownership.
         meetingInProgress = false;
+        activeAudioSources = null;
         successfulStop = false;
         lastSessionStopReason = null;
         transcriptFiles.resetCurrentAutoSavePath();
@@ -687,6 +934,7 @@ async function closeWindowSafely({ shouldQuit }) {
 }
 
 async function stopMeetingAfterRuntimeInterruption({ reason }) {
+  revokeMacAudioCapture();
   const debriefSessionId = getLocalDebriefSessionId();
   // Mark the retained debrief incomplete before the backend's normal stop
   // event can label the same session complete.
@@ -698,6 +946,7 @@ async function clearInterruptedRuntimeState({ reason }) {
   const assistSessionId = assistController?.getContextSnapshot()?.sessionId;
   endAssistSession(assistSessionId);
   meetingInProgress = false;
+  activeAudioSources = null;
   successfulStop = false;
   lastSessionStopReason = reason;
   transcriptFiles.resetCurrentAutoSavePath();
@@ -720,8 +969,6 @@ function recoverMainRendererAfterInterruption() {
 
   const contents = failedWindow.webContents;
   if (contents?.isDestroyed?.()) {
-    mainWindow = null;
-    createWindow();
     if (!failedWindow.isDestroyed()) failedWindow.destroy();
     showMainWindow();
     return true;
@@ -741,7 +988,7 @@ function recoverOverlayRendererAfterFailure(window) {
   if (!contents || contents.isDestroyed?.()) return false;
   if (typeof contents.reloadIgnoringCache === "function") contents.reloadIgnoringCache();
   else if (typeof contents.reload === "function") contents.reload();
-  else void window.loadFile(overlayRendererEntry);
+  else void window.loadFile(rendererEntry);
   return true;
 }
 
@@ -760,49 +1007,104 @@ async function waitForRendererCloseReady(windowToClose) {
   });
 }
 
+function isActiveSetupFrame(frame) {
+  return Boolean(settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()
+    && !settingsWindow.isMinimized() && !settingsAreLocked()
+    && isExactRendererFrame(frame, settingsWindow.webContents.mainFrame, settingsRendererUrl));
+}
+
+function cancelSetupAudioProbe(window = settingsWindow) {
+  if (window !== settingsWindow) return;
+  macAudioHost?.abort("probe");
+  if (setupAudioProbe.cancel()) {
+    sendRenderer(window, "meeting:audio-probe-canceled");
+    settingsChanged();
+  }
+}
+
+function revokeMacAudioCapture() {
+  macCaptureAuthorization = null;
+  macAudioHost?.abort("meeting");
+}
+
+function sendMacAudioState(state) {
+  if (!macCaptureAuthorization) return;
+  sendRenderer(mainWindow, "meeting:audio-capture-state", { ...state, sessionId: macCaptureAuthorization.sessionId });
+}
+
 function configureMediaCapture() {
+  const mac = process.platform === "darwin";
+  if (mac) {
+    macAudioHost = createMacAudioHost({
+      BrowserWindow,
+      audioSession: session.fromPartition("psiu-mac-audio", { cache: false }),
+      entry: path.join(projectRoot, "desktop", "renderer", "mac-audio-host.html"),
+      preload: path.join(projectRoot, "desktop", "preload", "mac-audio-host.cjs"),
+      microphoneAllowed: () => microphoneAccessStatus(process.platform, systemPreferences) === "granted",
+      onFailure: (track) => sendMacAudioState({
+        type: "interruption", track, error: { code: "capture_failed", message: "Audio capture was interrupted. Start a new transcription." }
+      })
+    });
+  }
   const appSession = session.defaultSession;
-  const allowedPermissions = new Set(["media", "display-capture"]);
-  appSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => (
-    hasCapturePermission({
+  appSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+    if (!webContents || !isTrustedFileOrigin(requestingOrigin) || !details?.isMainFrame) return false;
+    if (webContents === settingsWindow?.webContents) {
+      return !mac && permission === "display-capture" && isActiveSetupFrame(webContents.mainFrame)
+        && setupAudioProbe.canClaim(webContents.mainFrame, "system");
+    }
+    if (mac) return false;
+    return hasCapturePermission({
       platform: process.platform,
       permission,
       details,
       systemPreferences,
-      isTrusted: () => webContents === mainWindow?.webContents
-        && !webContents.isDestroyed()
-        && webContents.getURL() === rendererUrl
-        && details.isMainFrame
-        && allowedPermissions.has(permission)
-        && isTrustedFileOrigin(requestingOrigin)
-    })
-  ));
+      isTrusted: () => meetingInProgress && webContents === mainWindow?.webContents
+        && !webContents.isDestroyed() && webContents.getURL() === rendererUrl
+        && ((permission === "display-capture" && activeAudioSources?.system)
+          || (permission === "media" && details.mediaType === "audio" && activeAudioSources?.microphone))
+    });
+  });
   appSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    const isTrusted = () => webContents === mainWindow?.webContents
-      && !webContents.isDestroyed()
-      && webContents.getURL() === rendererUrl
+    if (!webContents) {
+      callback(false);
+      return;
+    }
+    const microphoneOnly = permission === "media" && details?.mediaTypes?.length === 1
+      && details.mediaTypes[0] === "audio";
+    const microphoneAllowed = () => process.platform !== "darwin"
+      || microphoneAccessStatus(process.platform, systemPreferences) === "granted";
+    if (webContents === settingsWindow?.webContents) {
+      const frame = webContents.mainFrame;
+      if (!isActiveSetupFrame(frame) || !isExactRendererPermissionRequest(details, settingsRendererUrl)) {
+        callback(false);
+        return;
+      }
+      callback((!mac && permission === "display-capture" && setupAudioProbe.canClaim(frame, "system"))
+        || (microphoneOnly && microphoneAllowed() && setupAudioProbe.claim(frame, "microphone")));
+      return;
+    }
+    const trusted = !mac && meetingInProgress && webContents === mainWindow?.webContents
+      && !webContents.isDestroyed() && webContents.getURL() === rendererUrl
       && isTrustedRendererPermissionRequest(permission, details, rendererUrl);
-    void authorizeCapturePermission({
-      platform: process.platform,
-      permission,
-      details,
-      isTrusted,
-      systemPreferences
-    }).then(callback);
+    callback(Boolean(trusted && ((permission === "display-capture" && activeAudioSources?.system)
+      || (microphoneOnly && activeAudioSources?.microphone && microphoneAllowed()))));
   });
 
   appSession.setDisplayMediaRequestHandler(async (request, callback) => {
-    if (!isTrustedRendererFrame(request.frame)
-        || !isTrustedFileOrigin(request.securityOrigin)
-        || !request.audioRequested
+    if (mac || !isTrustedFileOrigin(request.securityOrigin) || !request.audioRequested || !request.videoRequested
         || !supportsSystemAudio(process.platform, process.getSystemVersion())) {
       callback(null);
       return;
     }
-    if (process.platform === "darwin") {
-      // getDisplayMedia requires video. Using psiu's own frame avoids opening
-      // the physical display; the separate loopback device supplies system audio.
-      callback({ video: request.frame, audio: "loopback" });
+    if (isActiveSetupFrame(request.frame)) {
+      const approved = request.userGesture && getAudioSources().system && setupAudioProbe.claim(request.frame, "system");
+      callback(approved ? { video: request.frame, audio: "loopback" } : null);
+      return;
+    }
+    const activeSources = activeAudioSources;
+    if (!meetingInProgress || !activeSources?.system || !isTrustedRendererFrame(request.frame)) {
+      callback(null);
       return;
     }
     try {
@@ -813,7 +1115,7 @@ function configureMediaCapture() {
       });
       const primaryDisplayId = String(screen.getPrimaryDisplay().id);
       const source = sources.find((candidate) => candidate.display_id === primaryDisplayId) ?? sources[0];
-      if (!source || !isTrustedRendererFrame(request.frame)) {
+      if (!source || !meetingInProgress || activeAudioSources !== activeSources || !isTrustedRendererFrame(request.frame)) {
         callback(null);
         return;
       }
@@ -827,25 +1129,124 @@ function configureMediaCapture() {
 
 function registerIpc() {
   // The Mac check records an earlier success. Native capture still checks current access.
-  let permissionScope = `${process.platform}/${process.getSystemVersion()}`;
+  let audioCheckScope = `${process.platform}/${process.getSystemVersion()}`;
   if (process.platform !== "darwin") {
     const buildStamp = app.isPackaged ? statSync(app.getAppPath(), { throwIfNoEntry: false })?.mtimeMs : "development";
-    permissionScope += `/${app.getVersion()}/${buildStamp}`;
+    audioCheckScope += `/${app.getVersion()}/${buildStamp}`;
   }
-  ipcMain.handle("meeting:audio-permissions", (event, ...args) => {
-    if (!isTrustedIpcEvent(event) || args.length) return unauthorizedResult();
-    return { ok: true, microphone: microphoneAccessStatus(process.platform, systemPreferences), scope: permissionScope };
+  audioChecks = settings.audioChecks?.scope === audioCheckScope ? settings.audioChecks
+    : { scope: audioCheckScope, system: null, microphone: null };
+  const checkedLegacyFrames = new WeakSet();
+
+  ipcMain.handle("meeting:settings-show", (event, section, ...args) => {
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
+    if (args.length || (section !== null && !SETTINGS_SECTIONS.has(section))) {
+      return { ok: false, error: "Choose a valid settings section." };
+    }
+    showSettingsWindow(section);
+    return { ok: true };
   });
-  ipcMain.handle("meeting:request-microphone", async (event, ...args) => {
-    if (!isTrustedIpcEvent(event) || args.length || process.platform !== "darwin" || settingsAreLocked()) return unauthorizedResult();
+  ipcMain.handle("meeting:audio-sources-get", (event, ...args) => {
+    if (!isTrustedPreferenceEvent(event) || args.length) return unauthorizedResult();
+    return { ok: true, sources: getAudioSources() };
+  });
+  ipcMain.handle("meeting:audio-sources-set", async (event, value, ...args) => {
+    if (!isTrustedPreferenceEvent(event) || args.length) return unauthorizedResult();
+    if (settingsAreLocked() || setupAudioProbe.busy()) return settingsLockedResult();
+    if (!value || typeof value !== "object" || Object.keys(value).length !== 2
+      || typeof value.system !== "boolean" || typeof value.microphone !== "boolean") {
+      return { ok: false, error: "Choose valid audio sources." };
+    }
+    pendingMeetingSettingsUpdates += 1;
+    try {
+      settings = await settingsStore.update({ audioSources: value });
+      const sources = getAudioSources();
+      sendRenderer(mainWindow, "meeting:audio-sources-changed", sources);
+      sendRenderer(settingsWindow, "meeting:audio-sources-changed", sources);
+      return { ok: true, sources };
+    } catch {
+      return { ok: false, error: "Audio sources could not be saved.", sources: getAudioSources() };
+    } finally {
+      pendingMeetingSettingsUpdates -= 1;
+    }
+  });
+  ipcMain.handle("meeting:audio-permissions", async (event, ...args) => {
+    if (!isTrustedPreferenceEvent(event) || args.length) return unauthorizedResult();
+    const frame = event.senderFrame;
+    if (audioChecks.system === null && !checkedLegacyFrames.has(frame) && !settingsAreLocked() && !setupAudioProbe.busy()) {
+      const check = `(${readLegacySystemAudioCheck.toString()})(${JSON.stringify(audioChecks.scope)})`;
+      const found = await frame.executeJavaScript(check).catch(() => false);
+      if (!isTrustedPreferenceEvent(event) || event.senderFrame !== frame) return unauthorizedResult();
+      if (!settingsAreLocked() && !setupAudioProbe.busy()) {
+        checkedLegacyFrames.add(frame);
+        if (found === true && audioChecks.system === null) await rememberAudioCheck("system", true);
+      }
+    }
+    return {
+      ok: true,
+      microphone: microphoneAccessStatus(process.platform, systemPreferences),
+      screen: screenAccessStatus(process.platform, systemPreferences),
+      setupProbeBusy: setupAudioProbe.busy(),
+      canRevealApp: process.platform === "darwin" && app.isPackaged,
+      checks: audioChecks
+    };
+  });
+  ipcMain.handle("meeting:audio-check-invalidate", async (event, source, ...args) => {
+    if (!isTrustedIpcEvent(event) || args.length || !["system", "microphone"].includes(source)) {
+      return unauthorizedResult();
+    }
+    await rememberAudioCheck(source, false);
+    return { ok: true };
+  });
+  ipcMain.handle("meeting:audio-probe-begin", (event, source, ...args) => {
+    if (!isTrustedSettingsEvent(event) || !isActiveSetupFrame(event.senderFrame) || args.length
+      || !["system", "microphone"].includes(source) || !getAudioSources()[source]) return unauthorizedResult();
+    if (pendingMeetingSettingsUpdates > 0) return { ok: false, error: "Wait for your settings to save." };
+    const id = setupAudioProbe.begin(event.senderFrame, source);
+    if (id === null) return { ok: false, error: "An audio check is already running." };
+    settingsChanged();
+    return { ok: true, id };
+  });
+  ipcMain.handle("meeting:audio-probe-system", async (event, id, ...args) => {
+    const frame = event.senderFrame;
+    if (!macAudioHost || !isTrustedSettingsEvent(event) || !isActiveSetupFrame(frame) || args.length
+      || !Number.isSafeInteger(id) || !getAudioSources().system
+      || !supportsSystemAudio(process.platform, process.getSystemVersion())
+      || !setupAudioProbe.claim(frame, "system", id)) return unauthorizedResult();
+    const enabled = () => isActiveSetupFrame(frame) && setupAudioProbe.isClaimed(frame, id);
+    const result = await macAudioHost.probe(enabled);
+    if (!enabled()) return { ok: false };
+    await rememberAudioCheck("system", result?.ok === true);
+    return result ?? { ok: false, name: "NotReadableError" };
+  });
+  ipcMain.handle("meeting:audio-probe-finish", async (event, id, outcome, ...args) => {
+    if (!isTrustedSettingsEvent(event) || args.length || !Number.isSafeInteger(id)
+      || (outcome !== undefined && outcome !== null && typeof outcome !== "boolean")) return unauthorizedResult();
+    const probe = setupAudioProbe.finish(event.senderFrame, id);
+    if (!probe) return { ok: false };
+    if (macAudioHost && probe.source === "system") {
+      macAudioHost.abort("probe");
+      settingsChanged();
+    } else if (!probe.canceled && (outcome === false || (outcome === true && probe.claimed))) {
+      await rememberAudioCheck(probe.source, outcome);
+    } else {
+      settingsChanged();
+    }
+    return { ok: true, checks: audioChecks };
+  });
+  ipcMain.handle("meeting:request-microphone", async (event, id, ...args) => {
+    if (!isTrustedSettingsEvent(event) || !isActiveSetupFrame(event.senderFrame) || args.length
+      || process.platform !== "darwin" || !Number.isSafeInteger(id)
+      || !setupAudioProbe.claim(event.senderFrame, "microphone", id)) return unauthorizedResult();
     const granted = await authorizeCapturePermission({
       platform: process.platform, permission: "media", details: { mediaTypes: ["audio"] },
-      isTrusted: () => isTrustedIpcEvent(event) && !settingsAreLocked(), systemPreferences
+      isTrusted: () => isTrustedSettingsEvent(event) && isActiveSetupFrame(event.senderFrame)
+        && setupAudioProbe.isClaimed(event.senderFrame, id), systemPreferences
     });
     return { ok: true, granted };
   });
   ipcMain.handle("meeting:open-audio-settings", async (event, source, ...args) => {
-    if (!isTrustedIpcEvent(event) || args.length || settingsAreLocked()) return unauthorizedResult();
+    if (!isTrustedSettingsEvent(event) || args.length || settingsAreLocked()) return unauthorizedResult();
     const url = audioSettingsUrl(process.platform, source);
     if (!url) return { ok: false };
     try {
@@ -855,8 +1256,22 @@ function registerIpc() {
       return { ok: false };
     }
   });
-  ipcMain.handle("meeting:start", async (event, options, assistSelection, ...args) => {
+  ipcMain.handle("meeting:reveal-app-for-permissions", (event, ...args) => {
+    if (!isTrustedSettingsEvent(event) || args.length || settingsAreLocked()
+      || process.platform !== "darwin" || !app.isPackaged) return unauthorizedResult();
+    shell.showItemInFolder(path.resolve(process.execPath, "../../.."));
+    return { ok: true };
+  });
+  ipcMain.handle("meeting:reopen-after-permissions", (event, ...args) => {
+    if (!isTrustedSettingsEvent(event) || args.length || settingsAreLocked() || setupAudioProbe.busy()
+      || process.platform !== "darwin" || !app.isPackaged) return unauthorizedResult();
+    app.relaunch();
+    requestApplicationQuit();
+    return { ok: true };
+  });
+  ipcMain.handle("meeting:start", async (event, options, ...args) => {
     if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    const ownerFrame = event.senderFrame;
     let startTransitionBegan = false;
     let captureAttempt = null;
     try {
@@ -867,6 +1282,13 @@ function registerIpc() {
       }
       if (meetingInProgress) throw new Error("A transcription session is already active.");
       if (settingsAreLocked()) throw new Error("A transcription session is already changing state.");
+      if (setupAudioProbe.busy()) {
+        cancelSetupAudioProbe();
+        return { ok: false, needsSetup: true, error: "Wait for the audio check to finish in Meeting setup." };
+      }
+      const sources = getAudioSources();
+      const accessIssue = getStartAccessIssue(sources);
+      if (accessIssue) return { ok: false, needsSetup: true, error: accessIssue };
       captureAttempt = runtimeLifecycle.beginExplicitCaptureAttempt();
       if (!modelCatalog) {
         runtimeLifecycle.failCaptureAttempt(captureAttempt);
@@ -877,12 +1299,24 @@ function registerIpc() {
         runtimeLifecycle.failCaptureAttempt(captureAttempt);
         return {
           ok: false,
+          needsSetup: true,
+          setupSection: "engine-settings-heading",
           error: "The local engine is not ready. Open Settings, complete the suggested setup, and check again."
         };
       }
       await assertCurrentCaptureAttempt(captureAttempt);
-      const sessionContext = await resolveAssistSelection(assistSelection);
+      const sessionContext = await resolveAssistSelection(settings.copilotContext).catch(() => null);
+      const contextIssue = settings.providerMode === "chatgpt" ? getCopilotContextIssue(sessionContext) : null;
+      const accountRevision = providerController?.chatGPTProvider.accountRevision;
+      const provider = settings.providerMode === "chatgpt" && !isDevelopmentFakeAssistEnabled()
+        ? await getRendererProviderStatus().catch(() => null) : null;
       await assertCurrentCaptureAttempt(captureAttempt);
+      const currentAccessIssue = getStartAccessIssue(sources);
+      const copilotIssue = getStartCopilotIssue(provider, contextIssue, accountRevision);
+      if (currentAccessIssue || copilotIssue) {
+        runtimeLifecycle.failCaptureAttempt(captureAttempt);
+        return currentAccessIssue ? { ok: false, needsSetup: true, error: currentAccessIssue } : copilotIssue;
+      }
       startTransitionBegan = true;
       trayController?.setState("preparing");
       overlayController?.setMeetingState("preparing");
@@ -891,6 +1325,16 @@ function registerIpc() {
         catalog: modelCatalog
       }));
       await assertCurrentCaptureAttempt(captureAttempt);
+      const finalAccessIssue = getStartAccessIssue(sources);
+      const finalCopilotIssue = getStartCopilotIssue(provider, contextIssue, accountRevision);
+      if (finalAccessIssue || finalCopilotIssue) {
+        await backend.stopSession();
+        await assertCurrentCaptureAttempt(captureAttempt);
+        runtimeLifecycle.failCaptureAttempt(captureAttempt);
+        trayController?.setState("idle");
+        overlayController?.setMeetingState("ready");
+        return finalAccessIssue ? { ok: false, needsSetup: true, error: finalAccessIssue } : finalCopilotIssue;
+      }
       if (!runtimeLifecycle.completeCaptureAttempt(captureAttempt)) {
         throw new RuntimeLifecycleError(
           "capture_attempt_interrupted",
@@ -898,13 +1342,17 @@ function registerIpc() {
         );
       }
       startLocalDebriefSession(engine.session_id);
+      activeAudioSources = sources;
       meetingInProgress = true;
+      if (macAudioHost && !quitRequested && event.senderFrame === ownerFrame && isTrustedIpcEvent(event)) {
+        macCaptureAuthorization = { sessionId: engine.session_id, ownerFrame, sources, used: false };
+      }
       overlayController?.beginSession(engine.session_id);
       startAssistSession(engine.session_id, sessionContext);
       successfulStop = false;
       lastSessionStopReason = null;
       transcriptFiles.resetCurrentAutoSavePath();
-      return { ok: true, engine };
+      return { ok: true, engine, sources };
     } catch (error) {
       runtimeLifecycle.failCaptureAttempt(captureAttempt);
       if (startTransitionBegan) {
@@ -926,8 +1374,54 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle("meeting:audio-capture-start", async (event, sessionId, ...args) => {
+    if (!macAudioHost || !isTrustedIpcEvent(event) || args.length || typeof sessionId !== "string" || quitRequested) {
+      return unauthorizedResult();
+    }
+    const authorization = macCaptureAuthorization;
+    if (!authorization || authorization.used || authorization.sessionId !== sessionId
+      || authorization.ownerFrame !== event.senderFrame || runtimeLifecycle.isInterruptionLatched()) return unauthorizedResult();
+    authorization.used = true;
+    return await macAudioHost.start(authorization.sources, () => macCaptureAuthorization === authorization
+      && meetingInProgress && isTrustedIpcEvent(event) && event.senderFrame === authorization.ownerFrame) ?? { ok: false };
+  });
+  ipcMain.handle("meeting:audio-capture-stop", async (event, sessionId, ...args) => {
+    if (!macAudioHost || !isTrustedIpcEvent(event) || args.length || typeof sessionId !== "string") return unauthorizedResult();
+    const authorization = macCaptureAuthorization;
+    if (!authorization) return { ok: true };
+    if (authorization.sessionId !== sessionId || authorization.ownerFrame !== event.senderFrame) return unauthorizedResult();
+    if (!authorization.used) {
+      revokeMacAudioCapture();
+      return { ok: true };
+    }
+    try {
+      return { ok: await macAudioHost.stop() };
+    } finally {
+      if (macCaptureAuthorization === authorization) revokeMacAudioCapture();
+    }
+  });
+  ipcMain.on("meeting:audio-capture-state", (event, state) => {
+    if (!macAudioHost?.acceptsMeetingEvent(event) || !meetingInProgress) return;
+    if (state?.type === "activity" && typeof state.active === "boolean") {
+      sendMacAudioState({ type: "activity", active: state.active });
+      return;
+    }
+    const { track } = state ?? {};
+    if (!["system", "microphone"].includes(track) || !activeAudioSources?.[track]) return;
+    if (state.type === "source" && ["requesting", "capturing", "stopped", "error"].includes(state.state)
+      && typeof state.message === "string" && state.message.length <= 512) {
+      sendMacAudioState({ type: "source", track, state: state.state, message: state.message });
+    } else if (state.type === "interruption" && typeof state.error?.code === "string" && state.error.code.length <= 80
+      && typeof state.error.message === "string" && state.error.message.length <= 512) {
+      const { code, message } = state.error;
+      sendMacAudioState({ type: "interruption", track, error: { code, message } });
+    }
+  });
   ipcMain.handle("meeting:audio", async (event, packet) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!(macAudioHost ? macAudioHost.acceptsMeetingEvent(event) : isTrustedIpcEvent(event))) return unauthorizedResult();
+    if (!meetingInProgress || !["system", "microphone"].includes(packet?.track) || !activeAudioSources?.[packet.track]) {
+      return { ok: false, error: "That audio source was not selected for this meeting." };
+    }
     try {
       await backend.sendAudio(packet);
       return { ok: true };
@@ -938,8 +1432,15 @@ function registerIpc() {
 
   ipcMain.handle("meeting:cancel-start", async (event) => {
     if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    const startupPending = runtimeLifecycle.isCaptureAttemptPending();
+    if (startupPending) runtimeLifecycle.finishCapture();
+    revokeMacAudioCapture();
     try {
-      return { ok: true, canceled: await backend.cancelStart() };
+      if (startupPending && backend.sessionState === "ready") {
+        await backend.stopSession();
+        return { ok: true, canceled: true };
+      }
+      return { ok: true, canceled: (await backend.cancelStart()) || startupPending };
     } catch (error) {
       return { ok: false, error: publicError(error, "The local model startup could not be canceled normally.") };
     }
@@ -947,6 +1448,9 @@ function registerIpc() {
 
   ipcMain.handle("meeting:stop", async (event) => {
     if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (runtimeLifecycle.isCaptureAttemptPending()) runtimeLifecycle.finishCapture();
+    revokeMacAudioCapture();
+    cancelWorkspaceAssist();
     const debriefSessionId = getLocalDebriefSessionId();
     try {
       const hadMeeting = meetingInProgress;
@@ -957,6 +1461,7 @@ function registerIpc() {
       );
       endAssistSession(assistController?.getContextSnapshot()?.sessionId);
       meetingInProgress = false;
+      activeAudioSources = null;
       runtimeLifecycle.finishCapture();
       successfulStop = hadMeeting && lastSessionStopReason === "stopped";
       overlayController?.setMeetingState("stopped");
@@ -974,6 +1479,7 @@ function registerIpc() {
         lastSessionStopReason ?? "stop_failed"
       );
       meetingInProgress = false;
+      activeAudioSources = null;
       runtimeLifecycle.finishCapture();
       successfulStop = false;
       overlayController?.setMeetingState("error");
@@ -1113,21 +1619,45 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:settings-get", async (event) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (!modelCatalog) return modelCatalogUnavailableResult();
     return {
       ok: true,
-      settings: getRendererSettings(),
+      settings: await getRendererSettings(),
+      locked: settingsAreLocked(),
       catalog: modelCatalog.getRendererDto()
     };
   });
 
   ipcMain.handle("meeting:settings-update", async (event, patch) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
-    if (settingsAreLocked()) return settingsLockedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
+    let disabledShortcut = false;
+    let changesMeetingSetup = false;
     try {
       if (!modelCatalog || !settingsStore) return modelCatalogUnavailableResult();
       const safePatch = validateRendererSettingsPatch(patch, { catalog: modelCatalog });
+      const revokeShortcut = Object.keys(safePatch).length === 1 && safePatch.screenshotShortcutApproval === null;
+      if (settingsAreLocked() && !revokeShortcut) return settingsLockedResult();
+      changesMeetingSetup = !revokeShortcut;
+      if (changesMeetingSetup) pendingMeetingSettingsUpdates += 1;
+      const shortcutRevision = Object.hasOwn(safePatch, "screenshotShortcutApproval")
+        ? ++screenshotShortcutPreferenceRevision : null;
+      if (safePatch.screenshotShortcutApproval === null) {
+        disabledShortcut = true;
+        disableScreenshotShortcut();
+      }
+      if (safePatch.providerModel != null) {
+        const provider = await getRendererProviderStatus();
+        if (!provider.catalog.chatGPTModels.some(({ id }) => id === safePatch.providerModel)) {
+          return { ok: false, error: "That ChatGPT model is unavailable on the connected account." };
+        }
+      }
+      if (safePatch.copilotContext) {
+        const context = await resolveAssistSelection(safePatch.copilotContext);
+        const issue = getCopilotContextIssue(context);
+        if (issue) return { ok: false, error: describeCopilotContextIssue(issue) };
+      }
+      if (settingsAreLocked() && !revokeShortcut) return settingsLockedResult();
       const { launchAtStartup, ...persistedPatch } = safePatch;
       if (Object.hasOwn(safePatch, "launchAtStartup")) {
         startupService.setEnabled(launchAtStartup);
@@ -1135,50 +1665,66 @@ function registerIpc() {
       if (Object.keys(persistedPatch).length > 0) {
         settings = await settingsStore.update(persistedPatch);
       }
-      providerController?.configure({ mode: settings.providerMode });
+      if (shortcutRevision === screenshotShortcutPreferenceRevision
+        && safePatch.screenshotShortcutApproval === PROVIDER_DISCLOSURE_VERSION) screenshotShortcutEnabled = true;
+      providerController?.configure({ mode: settings.providerMode, model: settings.providerModel });
       void refreshOverlayProviderState();
-      return { ok: true, settings: getRendererSettings() };
+      settingsChanged();
+      return { ok: true, settings: await getRendererSettings() };
     } catch (error) {
+      if (disabledShortcut) {
+        settingsChanged();
+        return {
+          ok: false,
+          error: "The screenshot shortcut is off for this run. The preference could not be saved.",
+          settings: await getRendererSettings()
+        };
+      }
       return { ok: false, error: publicError(error, "Settings could not be saved.") };
+    } finally {
+      if (changesMeetingSetup) pendingMeetingSettingsUpdates -= 1;
     }
   });
 
   ipcMain.handle("meeting:settings-choose-directory", async (event) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (settingsAreLocked()) return settingsLockedResult();
     try {
       if (!modelCatalog || !settingsStore) return modelCatalogUnavailableResult();
-      const result = await dialog.showOpenDialog(mainWindow, {
+      const window = event.sender === settingsWindow?.webContents ? settingsWindow : mainWindow;
+      const result = await dialog.showOpenDialog(window, {
         title: "Choose transcript folder",
         properties: ["openDirectory", "createDirectory"]
       });
       if (result.canceled || result.filePaths.length !== 1) {
-        return { ok: true, canceled: true, settings: getRendererSettings() };
+        return { ok: true, canceled: true, settings: await getRendererSettings() };
       }
       settings = await settingsStore.update({
         transcriptDirectory: result.filePaths[0],
         autoSave: true
       });
-      return { ok: true, canceled: false, settings: getRendererSettings() };
+      settingsChanged();
+      return { ok: true, canceled: false, settings: await getRendererSettings() };
     } catch (error) {
       return { ok: false, error: publicError(error, "The transcript folder could not be selected.") };
     }
   });
 
   ipcMain.handle("meeting:settings-clear-directory", async (event) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (settingsAreLocked()) return settingsLockedResult();
     try {
       if (!modelCatalog || !settingsStore) return modelCatalogUnavailableResult();
       settings = await settingsStore.update({ transcriptDirectory: null, autoSave: false });
-      return { ok: true, settings: getRendererSettings() };
+      settingsChanged();
+      return { ok: true, settings: await getRendererSettings() };
     } catch (error) {
       return { ok: false, error: publicError(error, "The transcript folder setting could not be cleared.") };
     }
   });
 
   ipcMain.handle("meeting:provider-status", async (event) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     try {
       return { ok: true, provider: await getRendererProviderStatus() };
     } catch {
@@ -1187,7 +1733,7 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:provider-connect", async (event, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return providerUnavailableResult();
     if (settingsAreLocked()) return settingsLockedResult();
     try {
@@ -1208,7 +1754,7 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:provider-login-cancel", async (event, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return providerUnavailableResult();
     try {
       if (!providerController) return providerUnavailableResult();
@@ -1220,9 +1766,12 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:provider-disconnect", async (event, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return providerUnavailableResult();
     if (!providerController || !settingsStore) return providerUnavailableResult();
+    screenshotShortcutPreferenceRevision += 1;
+    disableScreenshotShortcut();
+    cancelWorkspaceAssist();
     let disconnectError = null;
     try {
       await providerController.disconnectAccount();
@@ -1230,18 +1779,20 @@ function registerIpc() {
       disconnectError = error;
     }
     providerController.setMode("off");
-    const runtimeOffSettings = { ...settings, providerMode: "off" };
+    const off = { providerMode: "off", screenshotShortcutApproval: null };
+    const runtimeOffSettings = { ...settings, ...off };
     let settingsError = false;
     try {
-      settings = await settingsStore.update({ providerMode: "off" });
+      settings = await settingsStore.update(off);
     } catch {
       settings = runtimeOffSettings;
       settingsError = true;
     }
     const rendererStatus = await getRendererProviderStatus().catch(() => null);
     overlayController?.setProviderStatus(rendererStatus ?? { mode: "off" });
+    settingsChanged();
     const safeState = {
-      settings: getRendererSettings(),
+      settings: await getRendererSettings(),
       provider: rendererStatus
     };
     if (disconnectError) {
@@ -1274,7 +1825,7 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:provider-open-link", async (event, linkId) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     try {
       await shell.openExternal(resolveProviderExternalLink(linkId));
       return { ok: true };
@@ -1284,7 +1835,7 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:assist-library", async (event, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return invalidAssistRequestResult();
     try {
       return { ok: true, library: await getRendererAssistLibrary() };
@@ -1294,12 +1845,13 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:context-pack-create", async (event, value, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return invalidAssistRequestResult();
     if (settingsAreLocked()) return settingsLockedResult();
     try {
       if (!contextPackStore) throw Object.assign(new Error(), { code: "secure_storage_unavailable" });
       await contextPackStore.create(value);
+      settingsChanged();
       return { ok: true, library: await getRendererAssistLibrary() };
     } catch (error) {
       return { ok: false, error: contextPackPublicError(error) };
@@ -1307,12 +1859,13 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:context-pack-update", async (event, value, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return invalidAssistRequestResult();
     if (settingsAreLocked()) return settingsLockedResult();
     try {
       if (!contextPackStore) throw Object.assign(new Error(), { code: "secure_storage_unavailable" });
       await contextPackStore.update(value);
+      settingsChanged();
       return { ok: true, library: await getRendererAssistLibrary() };
     } catch (error) {
       return { ok: false, error: contextPackPublicError(error) };
@@ -1320,12 +1873,13 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:context-pack-delete", async (event, value, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return invalidAssistRequestResult();
     if (settingsAreLocked()) return settingsLockedResult();
     try {
       if (!contextPackStore) throw Object.assign(new Error(), { code: "secure_storage_unavailable" });
       await contextPackStore.delete(value);
+      settingsChanged();
       return { ok: true, library: await getRendererAssistLibrary() };
     } catch (error) {
       return { ok: false, error: contextPackPublicError(error) };
@@ -1353,56 +1907,11 @@ function registerIpc() {
     };
   });
 
-  ipcMain.handle("meeting:assist-consent", async (event, enabled, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
-    if (args.length !== 0 || typeof enabled !== "boolean") return invalidAssistRequestResult();
-    try {
-      const snapshot = assistController?.getContextSnapshot();
-      if (!enabled) {
-        fakeAssistConsent = null;
-        providerController?.revokeConsent();
-      } else {
-        if (!snapshot) {
-          return { ok: false, error: "Start a meeting before approving assistance." };
-        }
-        if (isDevelopmentFakeAssistEnabled()) {
-          fakeAssistConsent = Object.freeze({
-            sessionId: snapshot.sessionId,
-            disclosureVersion: PROVIDER_DISCLOSURE_VERSION
-          });
-        } else {
-          if (!providerController) return providerUnavailableResult();
-          providerController.grantConsent({
-            sessionId: snapshot.sessionId,
-            disclosureVersion: PROVIDER_DISCLOSURE_VERSION
-          });
-        }
-      }
-      const assist = await getRendererAssistStatus();
-      overlayController?.setProviderStatus(assist.provider);
-      return { ok: true, assist };
-    } catch (error) {
-      return { ok: false, error: assistConsentError(error) };
-    }
-  });
-
-  ipcMain.handle("meeting:assist-request", async (event, value, ...args) => {
+  ipcMain.handle("meeting:assist-request", async (event, value, cancelGeneration, ...args) => {
     if (!isTrustedIpcEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return invalidAssistRequestResult();
     try {
-      if (!assistController) return providerUnavailableResult();
-      const request = normalizeRendererAssistRequest(value);
-      const snapshot = assistController.getContextSnapshot();
-      if (!snapshot || snapshot.segments.length === 0) {
-        return { ok: false, error: "Wait for finalized transcript text before requesting assistance." };
-      }
-      if (isDevelopmentFakeAssistEnabled()
-        && (fakeAssistConsent?.sessionId !== snapshot.sessionId
-          || fakeAssistConsent?.disclosureVersion !== PROVIDER_DISCLOSURE_VERSION)) {
-        return { ok: false, error: "Approve data sharing for this meeting before requesting assistance." };
-      }
-      const result = await assistController.request(request);
-      return { ok: true, result };
+      return await requestWorkspaceAssist(event, value, { cancelGeneration });
     } catch (error) {
       return { ok: false, error: assistRequestError(error) };
     }
@@ -1411,44 +1920,70 @@ function registerIpc() {
   ipcMain.handle("meeting:assist-cancel", (event, ...args) => {
     if (!isTrustedIpcEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return invalidAssistRequestResult();
-    return { ok: true, canceled: Boolean(assistController?.cancel("canceled")) };
+    const canceled = cancelWorkspaceAssist();
+    return { ok: true, canceled, cancelGeneration: assistCancelGeneration };
+  });
+
+  ipcMain.handle("meeting:assist-screenshot", async (event, value, cancelGeneration, ticketId, ...args) => {
+    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (args.length) return invalidAssistRequestResult();
+    try {
+      const result = await requestWorkspaceAssist(event, value, { cancelGeneration, screenshot: true, ticketId });
+      const failed = (!result.ok && !result.canceled) || result.result?.status === "error";
+      if (failed && isTrustedIpcEvent(event) && overlayController) {
+        overlayController.setCompact(false);
+        if (!overlayController.getStatus().overlay.visible) overlayController.show({ focus: false });
+      }
+      return result;
+    } catch (error) {
+      return { ok: false, error: assistRequestError(error) };
+    }
   });
 
   ipcMain.handle("meeting:overlay-status", (event, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return invalidOverlayRequestResult();
     if (!overlayController) return overlayUnavailableResult();
-    return { ok: true, status: overlayController.getStatus() };
+    return { ok: true, status: windowPreferenceStatus(overlayController.getStatus()) };
   });
 
   ipcMain.handle("meeting:overlay-show", (event, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
-    if (args.length !== 0) return invalidOverlayRequestResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
+    if (args.length > 1 || (args.length === 1 && args[0] !== "audio")) return invalidOverlayRequestResult();
     if (!overlayController) return overlayUnavailableResult();
-    return { ok: true, status: overlayController.show({ focus: true }) };
+    if (event.sender === settingsWindow?.webContents) settingsWindow.hide();
+    showMainWindow();
+    return { ok: true, status: windowPreferenceStatus(overlayController.getStatus()) };
   });
 
   ipcMain.handle("meeting:overlay-hide", (event, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return invalidOverlayRequestResult();
     if (!overlayController) return overlayUnavailableResult();
-    return { ok: true, status: overlayController.hide() };
+    return { ok: true, status: windowPreferenceStatus(overlayController.hide()) };
+  });
+
+  ipcMain.handle("meeting:overlay-compact-toggle", (event, ...args) => {
+    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (args.length) return invalidOverlayRequestResult();
+    if (!overlayController) return overlayUnavailableResult();
+    return { ok: true, status: windowPreferenceStatus(overlayController.toggleCompact()) };
   });
 
   ipcMain.handle("meeting:overlay-settings-update", async (event, value, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0 || !overlayController) {
       return overlayController ? invalidOverlayRequestResult() : overlayUnavailableResult();
     }
     try {
-      return { ok: true, status: await overlayController.updateSettings(value) };
+      return { ok: true, status: windowPreferenceStatus(await overlayController.updateSettings(value)) };
     } catch (error) {
       return overlayErrorResult(error);
     }
   });
 
   ipcMain.handle("meeting:overlay-private-acknowledge", (event, value, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0 || !overlayController) {
       return overlayController ? invalidOverlayRequestResult() : overlayUnavailableResult();
     }
@@ -1460,36 +1995,36 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:overlay-reset", async (event, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return invalidOverlayRequestResult();
     if (!overlayController) return overlayUnavailableResult();
     try {
-      return { ok: true, status: await overlayController.reset() };
+      return { ok: true, status: windowPreferenceStatus(await overlayController.reset()) };
     } catch (error) {
       return overlayErrorResult(error);
     }
   });
 
   ipcMain.handle("meeting:overlay-shortcuts-retry", (event, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return invalidOverlayRequestResult();
     if (!shortcutRegistry) return overlayUnavailableResult();
     return { ok: true, status: updateShortcutStatus(shortcutRegistry.retryUnavailable()) };
   });
 
   ipcMain.handle("meeting:overlay-shortcuts-reset", (event, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return invalidOverlayRequestResult();
     if (!shortcutRegistry) return overlayUnavailableResult();
     return { ok: true, status: updateShortcutStatus(shortcutRegistry.reset()) };
   });
 
   ipcMain.handle("meeting:overlay-click-through-toggle", (event, ...args) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (args.length !== 0) return invalidOverlayRequestResult();
     if (!overlayController) return overlayUnavailableResult();
     try {
-      return { ok: true, status: overlayController.toggleClickThrough() };
+      return { ok: true, status: windowPreferenceStatus(overlayController.toggleClickThrough()) };
     } catch (error) {
       return overlayErrorResult(error);
     }
@@ -1520,7 +2055,7 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:platform", (event) => {
-    if (!isTrustedIpcEvent(event)) {
+    if (!isTrustedPreferenceEvent(event)) {
       return { platform: "unknown", systemAudioSupported: false, systemAudioRequirement: "Invalid local renderer." };
     }
     const systemVersion = process.getSystemVersion();
@@ -1539,7 +2074,7 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:engine-prerequisites", async (event) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     const setup = await backendSetup.check({ force: true });
     return {
       ok: true,
@@ -1558,7 +2093,7 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:open-python-download", async (event) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     try {
       await shell.openExternal(PYTHON_DOWNLOAD_URL);
       return { ok: true };
@@ -1568,7 +2103,7 @@ function registerIpc() {
   });
 
   ipcMain.handle("meeting:copy-bootstrap-command", (event) => {
-    if (!isTrustedIpcEvent(event)) return unauthorizedResult();
+    if (!isTrustedPreferenceEvent(event)) return unauthorizedResult();
     if (app.isPackaged) {
       return { ok: false, error: "The source bootstrap command is not available in this installed build." };
     }
@@ -1591,11 +2126,94 @@ function registerIpc() {
   });
 }
 
-function getRendererSettings() {
+async function getRendererSettings() {
+  const { audioChecks: _audioChecks, ...preferences } = settings;
+  const copilotContextUnavailable = preferences.copilotContext === UNAVAILABLE_COPILOT_CONTEXT;
+  const copilotContext = copilotContextUnavailable ? null : preferences.copilotContext;
+  const copilotContextIssue = copilotContext
+    ? getCopilotContextIssue(await resolveAssistSelection(copilotContext).catch(() => null)) : null;
   return {
-    ...settings,
+    ...preferences,
+    copilotContext,
+    copilotContextUnavailable,
+    copilotContextIssue,
+    screenshotShortcutEnabled,
     launchAtStartup: startupService?.isEnabled() === true
   };
+}
+
+function getAudioSources() {
+  const available = supportsSystemAudio(process.platform, process.getSystemVersion());
+  return {
+    system: available && (settings.audioSources?.system ?? true),
+    microphone: settings.audioSources?.microphone ?? true
+  };
+}
+
+async function rememberAudioCheck(source, value) {
+  audioChecks = { ...audioChecks, [source]: value };
+  // A write failure leaves the result available for this launch.
+  await settingsStore?.update({ audioChecks }).catch(() => {});
+  settingsChanged();
+}
+
+function getStartAccessIssue(sources) {
+  if (pendingMeetingSettingsUpdates > 0) return "Wait for the changes to save in Meeting setup.";
+  if (!sources.system && !sources.microphone) return "Choose an audio source in Meeting setup.";
+  if (sources.system && audioChecks.system !== true) return "Check meeting audio in Meeting setup before starting.";
+  if (sources.microphone) {
+    const microphone = microphoneAccessStatus(process.platform, systemPreferences);
+    if (["denied", "restricted"].includes(microphone) || (process.platform === "darwin" && microphone !== "granted")) {
+      return "Allow microphone access in Meeting setup before starting.";
+    }
+    if (audioChecks.microphone === false || (microphone !== "granted" && audioChecks.microphone !== true)) {
+      return "Check the microphone in Meeting setup before starting.";
+    }
+  }
+  if (settings.providerMode === "chatgpt" && settings.copilotScreenshots
+    && screenAccessStatus(process.platform, systemPreferences) !== "granted") {
+    return "Allow Screen Recording or turn off screenshots in Meeting setup before starting.";
+  }
+  return null;
+}
+
+function getCopilotContextIssue(sessionContext) {
+  if (!sessionContext) return "unavailable";
+  try {
+    buildProviderContextPreview(Object.freeze({
+      sessionId: "meeting-setup",
+      revision: 0,
+      transcriptChars: 0,
+      segments: Object.freeze([]),
+      ...sessionContext
+    }));
+    return null;
+  } catch (error) {
+    return error?.code === "provider_context_too_large" ? "too_large" : "unavailable";
+  }
+}
+
+function describeCopilotContextIssue(issue) {
+  return issue === "too_large"
+    ? "Copilot context is too large. Remove a pack or reset to General."
+    : "Saved context changed. Reselect the available packs or reset to General.";
+}
+
+function getStartCopilotIssue(provider, contextIssue, accountRevision) {
+  if (settings.providerMode !== "chatgpt") return null;
+  let error;
+  let setupSection = "provider-settings-heading";
+  if (!isDevelopmentFakeAssistEnabled() && (provider?.mode !== "chatgpt" || provider.configured !== true
+    || provider.authState !== "signed_in" || provider.runtimeState !== "ready"
+    || accountRevision !== providerController?.chatGPTProvider.accountRevision)) {
+    error = "Connect ChatGPT and choose an available model, or turn off Copilot in Meeting setup.";
+  } else if (contextIssue) {
+    error = describeCopilotContextIssue(contextIssue);
+    setupSection = "copilot-context-settings-heading";
+  } else if (!isDevelopmentFakeAssistEnabled() && settings.copilotScreenshots && provider.model?.supportsImages !== true) {
+    error = "Choose a model with image support or turn off screenshots in Meeting setup.";
+  }
+  return error ? { ok: false, needsSetup: true, error, setupSection } : null;
 }
 
 async function getRendererProviderStatus() {
@@ -1616,7 +2234,6 @@ async function getRendererProviderStatus() {
     loginPending: status.loginPending,
     loginFailed: status.loginFailed,
     planType: status.planType,
-    consentGranted: status.consentGranted,
     inFlight: status.inFlight,
     catalog: {
       modes: status.catalog.modes,
@@ -1637,7 +2254,7 @@ async function getRendererAssistStatus() {
   const provider = fakeAssistEnabled
     ? {
         mode: "chatgpt",
-        model: { id: "development-fake", label: "Development fake", isDefault: true },
+        model: { id: "development-fake", label: "Development fake", isDefault: true, supportsImages: true },
         configured: true,
         removable: false,
         authState: "signed_in",
@@ -1646,11 +2263,6 @@ async function getRendererAssistStatus() {
         loginPending: false,
         loginFailed: false,
         planType: "unknown",
-        consentGranted: Boolean(
-          snapshot
-            && fakeAssistConsent?.sessionId === snapshot.sessionId
-            && fakeAssistConsent?.disclosureVersion === PROVIDER_DISCLOSURE_VERSION
-        ),
         inFlight: assistController?.inFlight !== null,
         disclosure: PROVIDER_DISCLOSURE,
         fake: true
@@ -1662,6 +2274,7 @@ async function getRendererAssistStatus() {
       };
   return {
     sessionId: snapshot?.sessionId ?? null,
+    cancelGeneration: assistCancelGeneration,
     contextRevision: snapshot?.revision ?? 0,
     contextSummary: buildAssistContextSummary(snapshot),
     sessionContext: assistController?.getSessionContextSummary() ?? null,
@@ -1680,8 +2293,11 @@ function buildAssistContextSummary(snapshot) {
   });
 }
 
+const unavailableCopilotContext = "Saved Copilot context changed. Review it in Settings before the next meeting.";
+
 function buildRendererRequestPreview(snapshot) {
   if (!snapshot) return null;
+  if (assistContextUnavailable) return { blocked: true, reason: unavailableCopilotContext };
   try {
     return buildProviderContextPreview(snapshot);
   } catch (error) {
@@ -1811,6 +2427,18 @@ function isTrustedIpcEvent(event) {
   );
 }
 
+function isTrustedPreferenceEvent(event) {
+  return isTrustedIpcEvent(event) || isTrustedSettingsEvent(event);
+}
+
+function isTrustedSettingsEvent(event) {
+  return Boolean(
+    settingsWindow
+      && !settingsWindow.isDestroyed()
+      && isExactRendererIpcEvent(event, settingsWindow.webContents, settingsRendererUrl)
+  );
+}
+
 function isTrustedOverlayIpcEvent(event) {
   return overlayController?.isTrustedEvent(event) === true;
 }
@@ -1845,16 +2473,6 @@ function providerPublicError(error) {
     ["provider_protocol_error", "ChatGPT sign-in returned an invalid response."]
   ]);
   return messages.get(error?.code) ?? "ChatGPT connection settings could not be updated.";
-}
-
-function assistConsentError(error) {
-  const messages = new Map([
-    ["provider_off", "Turn on ChatGPT assistance in Settings before continuing."],
-    ["provider_unavailable", "The selected assistance provider is unavailable."],
-    ["invalid_session", "The assistance consent does not belong to the active meeting."],
-    ["consent_version_mismatch", "Review the current data-sharing disclosure before continuing."]
-  ]);
-  return messages.get(error?.code) ?? "The assistance consent could not be saved for this meeting.";
 }
 
 function assistRequestError(error) {
@@ -2016,7 +2634,7 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
   app.quit();
 } else {
-  app.on("second-instance", () => showMainWindow());
+  app.on("second-instance", () => showSettingsWindow());
 
   app.whenReady().then(async () => {
     app.setName("psiu");
@@ -2041,6 +2659,7 @@ if (!hasSingleInstanceLock) {
       });
       try {
         settings = await settingsStore.load();
+        screenshotShortcutEnabled = settings.screenshotShortcutApproval === PROVIDER_DISCLOSURE_VERSION;
       } catch {
         settings = { ...DEFAULT_SETTINGS };
       }
@@ -2066,6 +2685,9 @@ if (!hasSingleInstanceLock) {
       // prevent local transcription from starting.
       assistController = null;
     }
+    registerIpc();
+    configureMediaCapture();
+    createApplicationTray();
     try {
       await createOverlayBoundary();
       registerOverlayDisplayRecovery();
@@ -2074,9 +2696,6 @@ if (!hasSingleInstanceLock) {
       overlayController = null;
       overlaySettingsStore = null;
     }
-    registerIpc();
-    configureMediaCapture();
-    createApplicationTray();
     try {
       createShortcutBoundary();
     } catch {
@@ -2084,8 +2703,10 @@ if (!hasSingleInstanceLock) {
       shortcutRegistry = null;
     }
     desktopBootstrapReady = true;
-    createWindow();
-    app.on("activate", () => showMainWindow());
+    createSettingsWindow();
+    app.on("activate", () => {
+      if (!mainWindow?.isVisible()) showSettingsWindow();
+    });
   });
 
   app.on("window-all-closed", () => {
@@ -2094,12 +2715,15 @@ if (!hasSingleInstanceLock) {
 
   app.on("before-quit", (event) => {
     quitRequested = true;
+    cancelWorkspaceAssist();
     if (!mainWindow || allowWindowClose) return;
     event.preventDefault();
     void closeCoordinator.request({ quit: true });
   });
 
   app.on("will-quit", () => {
+    revokeMacAudioCapture();
+    macAudioHost?.abort("probe");
     runtimeLifecycle.destroy();
     unregisterOverlayDisplayRecovery();
     shortcutRegistry?.destroy();

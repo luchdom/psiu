@@ -171,7 +171,7 @@ test("placement recovers missing displays and unsafe bounds without leaving the 
     displays,
     primaryDisplayId: 10
   });
-  assert.deepEqual(defaultPlacement.bounds, { x: 1336, y: 24, width: 560, height: 360 });
+  assert.deepEqual(defaultPlacement.bounds, { x: 936, y: 24, width: 960, height: 600 });
   assert.deepEqual(defaultPlacement.reasons, ["default_placement"]);
 });
 

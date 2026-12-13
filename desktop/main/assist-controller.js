@@ -10,6 +10,7 @@ import {
   sanitizeAssistError
 } from "./assist-protocol.js";
 import { normalizeAssistSessionContext } from "./provider-policy.js";
+import { normalizeCopilotScreenshot } from "./copilot-screenshot.js";
 
 export const ASSIST_PROVIDER_POLICY = Object.freeze({
   transcriptIsUntrustedInput: true,
@@ -111,8 +112,9 @@ export class AssistController extends EventEmitter {
     });
   }
 
-  async request(value) {
+  async request(value, { screenshot, approval } = {}) {
     const intent = normalizeRendererAssistRequest(value);
+    const image = normalizeCopilotScreenshot(screenshot);
     if (this.inFlight) {
       throw new AssistControllerError(
         "assist_busy",
@@ -126,7 +128,7 @@ export class AssistController extends EventEmitter {
         "Freeze the finalized context before requesting assistance."
       );
     }
-    if (context.segments.length === 0) {
+    if (context.segments.length === 0 && image === undefined) {
       throw new AssistControllerError(
         "assist_context_empty",
         "Wait for finalized transcript text before requesting assistance."
@@ -158,7 +160,9 @@ export class AssistController extends EventEmitter {
       contextRevision: context.revision,
       intent,
       contextSnapshot: context,
-      policy: ASSIST_PROVIDER_POLICY
+      policy: ASSIST_PROVIDER_POLICY,
+      ...(image === undefined ? {} : { screenshot: image }),
+      ...(approval === undefined ? {} : { approval })
     });
 
     try {

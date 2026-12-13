@@ -10,7 +10,6 @@ const elements = {
   segments: document.querySelector("#segments"),
   suggestion: document.querySelector("#suggestion"),
   providerState: document.querySelector("#provider-state"),
-  providerDisclosure: document.querySelector("#provider-disclosure"),
   visibilityLabel: document.querySelector("#visibility-label"),
   openWorkspace: document.querySelector("#open-workspace"),
   focusCopilot: document.querySelector("#focus-copilot"),
@@ -56,7 +55,6 @@ function renderStatus(value) {
   renderSegments(status.meeting.segments);
   renderSuggestion(status.assist);
   setTextIfChanged(elements.providerState, status.provider.label);
-  setTextIfChanged(elements.providerDisclosure, status.provider.disclosure);
   setTextIfChanged(elements.visibilityLabel, status.overlay.mode === "private"
     ? `Private mode · ${Math.round(status.overlay.opacity * 100)}% opacity · privacy aid, not invisibility`
     : "Overt companion · fully opaque");

@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { normalizeContextPackSelection } from "./context-pack-store.js";
 import { sanitizeStoredProviderSettings } from "./provider-policy.js";
 
 export const ALLOWED_LANGUAGES = Object.freeze(["auto", "en", "pt"]);
 export const ALLOWED_TRANSLATION_MODES = Object.freeze(["off", "en_to_pt_br"]);
 export const ALLOWED_CLOSE_BEHAVIORS = Object.freeze(["quit", "tray"]);
+export const UNAVAILABLE_COPILOT_CONTEXT = "unavailable";
 
 export const DEFAULT_SETTINGS = Object.freeze({
   model: "small",
@@ -16,7 +18,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoSave: false,
   closeBehavior: "quit",
   minimizeToTray: false,
-  providerMode: "off"
+  providerMode: "off",
+  providerModel: null,
+  audioSources: null,
+  audioChecks: null,
+  copilotScreenshots: true,
+  screenshotShortcutApproval: null,
+  copilotContext: null
 });
 
 const LANGUAGE_SET = new Set(ALLOWED_LANGUAGES);
@@ -58,7 +66,11 @@ export function sanitizeSettings(value, { catalog } = {}) {
     minimizeToTray: typeof input.minimizeToTray === "boolean"
       ? input.minimizeToTray
       : DEFAULT_SETTINGS.minimizeToTray,
-    ...provider
+    ...provider,
+    audioSources: sanitizeAudioSources(input.audioSources),
+    audioChecks: sanitizeAudioChecks(input.audioChecks),
+    copilotScreenshots: input.copilotScreenshots !== false,
+    copilotContext: readCopilotContext(input.copilotContext)
   };
 }
 
@@ -118,13 +130,54 @@ export function createSettingsStore({
     return settings;
   }
 
-  async function update(patch) {
-    const current = await load();
-    const next = isRecord(patch) ? { ...current, ...patch } : current;
-    return save(next);
+  let pendingUpdate = Promise.resolve();
+  function update(patch) {
+    const operation = pendingUpdate.then(async () => {
+      const current = await load();
+      return save(isRecord(patch) ? { ...current, ...patch } : current);
+    });
+    pendingUpdate = operation.catch(() => {});
+    return operation;
   }
 
   return Object.freeze({ filePath, load, save, update });
+}
+
+export function normalizeCopilotContext(value) {
+  if (value === null) return null;
+  const profile = value?.profile;
+  if (!isRecord(value) || Object.keys(value).length !== 2
+    || !isRecord(profile) || Object.keys(profile).length !== 2
+    || typeof profile.profileId !== "string" || !/^[a-z][a-z0-9_]{0,63}$/u.test(profile.profileId)
+    || !Number.isSafeInteger(profile.profileVersion) || profile.profileVersion < 1) {
+    throw new TypeError("The Copilot context selection is invalid.");
+  }
+  return {
+    profile: { profileId: profile.profileId, profileVersion: profile.profileVersion },
+    contextPacks: normalizeContextPackSelection(value.contextPacks)
+  };
+}
+
+function readCopilotContext(value) {
+  try {
+    return normalizeCopilotContext(value ?? null);
+  } catch {
+    return UNAVAILABLE_COPILOT_CONTEXT;
+  }
+}
+
+function sanitizeAudioSources(value) {
+  if (typeof value?.system !== "boolean" || typeof value?.microphone !== "boolean") return null;
+  return { system: value.system, microphone: value.microphone };
+}
+
+function sanitizeAudioChecks(value) {
+  if (typeof value?.scope !== "string" || !value.scope || value.scope.length > 128) return null;
+  return {
+    scope: value.scope,
+    system: typeof value.system === "boolean" ? value.system : null,
+    microphone: typeof value.microphone === "boolean" ? value.microphone : null
+  };
 }
 
 function assertCatalog(catalog) {

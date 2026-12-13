@@ -2,6 +2,7 @@ import {
   DEFAULT_OVERLAY_SETTINGS,
   OVERLAY_DISCLOSURE_VERSION,
   OVERLAY_OPACITY_RANGE,
+  clampOverlayBoundsToWorkArea,
   createOverlayResetDto,
   createOverlayWindowPolicy,
   getContentProtectionDisclosure,
@@ -17,7 +18,9 @@ const MAX_SUGGESTION_CHARS = 4_000;
 const BOUNDS_WRITE_DELAY_MS = 300;
 const ELAPSED_TICK_MS = 1_000;
 const OPACITY_STEP = 0.05;
-const PROVIDER_DISCLOSURE = "ChatGPT assistance uses meeting data only after explicit approval for the current meeting.";
+const MINIMUM_WIDTH = 420;
+const MINIMUM_HEIGHT = 300;
+const COMPACT_HEIGHT = 50;
 
 export class OverlayControllerError extends Error {
   constructor(code, message) {
@@ -77,6 +80,7 @@ export function createOverlayController({
   let recordingStartedAt = null;
   let elapsedTimer = null;
   let boundsWriteTimer = null;
+  let expandedBounds = null;
   let observedTracks = new Set();
   let finalSegments = [];
   let segmentRevisions = new Map();
@@ -88,7 +92,6 @@ export function createOverlayController({
   let providerStatus = Object.freeze({
     mode: "off",
     configured: false,
-    consentGranted: false,
     inFlight: false
   });
   let destroyed = false;
@@ -112,8 +115,8 @@ export function createOverlayController({
     if (overlayWindow && !overlayWindow.isDestroyed()) return overlayWindow;
     overlayWindow = new BrowserWindow({
       ...initialBounds,
-      minWidth: 420,
-      minHeight: 300,
+      minWidth: MINIMUM_WIDTH,
+      minHeight: MINIMUM_HEIGHT,
       show: false,
       frame: false,
       transparent: false,
@@ -149,6 +152,8 @@ export function createOverlayController({
     overlayWindow.on("resize", scheduleBoundsPersistence);
     overlayWindow.on("closed", () => {
       overlayWindow = null;
+      expandedBounds = null;
+      cancelBoundsPersistence();
     });
     void overlayWindow.loadFile(rendererEntry);
     return overlayWindow;
@@ -184,6 +189,39 @@ export function createOverlayController({
   function toggleVisibility() {
     if (isVisible()) return hide();
     return show({ focus: true });
+  }
+
+  function setCompact(compact) {
+    assertActive();
+    if (typeof compact !== "boolean") throw new TypeError("Compact mode must be a boolean.");
+    if (!overlayWindow || overlayWindow.isDestroyed() || compact === Boolean(expandedBounds)) {
+      return getStatus();
+    }
+    cancelBoundsPersistence();
+    const currentBounds = overlayWindow.getBounds();
+    const display = screen.getDisplayMatching(currentBounds);
+    if (compact) {
+      expandedBounds = currentBounds;
+      overlayWindow.setMinimumSize(MINIMUM_WIDTH, COMPACT_HEIGHT);
+      applyPlacement(clampOverlayBoundsToWorkArea(
+        { ...currentBounds, height: COMPACT_HEIGHT },
+        display.workArea
+      ));
+      overlayWindow.setResizable(false);
+      // Save the last expanded size even if a manual resize was still debouncing.
+      void persistPlacement({ bounds: currentBounds, displayId: display.id });
+    } else {
+      const { x, y } = currentBounds;
+      const restored = clampOverlayBoundsToWorkArea({ ...expandedBounds, x, y }, display.workArea);
+      expandWindow(restored);
+      scheduleBoundsPersistence();
+    }
+    emitStatus();
+    return getStatus();
+  }
+
+  function toggleCompact() {
+    return setCompact(!expandedBounds);
   }
 
   function showMainWorkspace() {
@@ -242,8 +280,9 @@ export function createOverlayController({
     const resetDto = createOverlayResetDto(displayOptions());
     privateAcknowledgement = null;
     clickThroughRequested = false;
+    cancelBoundsPersistence();
     settings = await settingsStore.save(resetDto.settings);
-    applyPlacement(resetDto.placement.bounds);
+    expandWindow(resetDto.placement.bounds);
     applyWindowPolicy();
     show({ focus: true });
     return getStatus();
@@ -251,9 +290,17 @@ export function createOverlayController({
 
   async function recoverPlacement() {
     assertActive();
+    if (expandedBounds && overlayWindow && !overlayWindow.isDestroyed()) {
+      const bounds = overlayWindow.getBounds();
+      const display = screen.getDisplayMatching(bounds);
+      applyPlacement(clampOverlayBoundsToWorkArea(bounds, display.workArea));
+      applyWindowPolicy();
+      emitStatus();
+      return getStatus();
+    }
     const placement = resolvePlacement(settings);
-    await persistPlacement(placement);
     applyPlacement(placement.bounds);
+    await persistPlacement(placement);
     applyWindowPolicy();
     emitStatus();
     return getStatus();
@@ -439,7 +486,6 @@ export function createOverlayController({
     providerStatus = Object.freeze({
       mode: input.mode === "chatgpt" ? "chatgpt" : "off",
       configured: input.configured === true,
-      consentGranted: input.consentGranted === true,
       inFlight: input.inFlight === true
     });
     emitStatus();
@@ -470,6 +516,7 @@ export function createOverlayController({
       provider: createProviderDto(providerStatus, assistState),
       overlay: Object.freeze({
         visible: isVisible(),
+        compact: Boolean(expandedBounds),
         mode: settings.mode,
         opacity: policy.opacity,
         clickThrough: policy.clickThrough,
@@ -500,8 +547,7 @@ export function createOverlayController({
     if (destroyed) return;
     destroyed = true;
     stopElapsedTimer();
-    if (boundsWriteTimer !== null) clearTimeoutFn(boundsWriteTimer);
-    boundsWriteTimer = null;
+    cancelBoundsPersistence();
     if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.destroy();
     overlayWindow = null;
   }
@@ -527,6 +573,15 @@ export function createOverlayController({
   function applyPlacement(bounds) {
     if (!overlayWindow || overlayWindow.isDestroyed()) return;
     overlayWindow.setBounds(bounds, false);
+  }
+
+  function expandWindow(bounds) {
+    if (expandedBounds) {
+      overlayWindow.setResizable(true);
+      overlayWindow.setMinimumSize(MINIMUM_WIDTH, MINIMUM_HEIGHT);
+      expandedBounds = null;
+    }
+    applyPlacement(bounds);
   }
 
   function resolvePlacement(value) {
@@ -560,11 +615,11 @@ export function createOverlayController({
   }
 
   function scheduleBoundsPersistence() {
-    if (destroyed || !overlayWindow || overlayWindow.isDestroyed()) return;
-    if (boundsWriteTimer !== null) clearTimeoutFn(boundsWriteTimer);
+    if (destroyed || expandedBounds || !overlayWindow || overlayWindow.isDestroyed()) return;
+    cancelBoundsPersistence();
     boundsWriteTimer = setTimeoutFn(() => {
       boundsWriteTimer = null;
-      if (destroyed || !overlayWindow || overlayWindow.isDestroyed()) return;
+      if (destroyed || expandedBounds || !overlayWindow || overlayWindow.isDestroyed()) return;
       const bounds = overlayWindow.getBounds();
       const display = screen.getDisplayMatching(bounds);
       const placement = { bounds, displayId: display.id };
@@ -574,6 +629,11 @@ export function createOverlayController({
         })
         .catch(() => {});
     }, BOUNDS_WRITE_DELAY_MS);
+  }
+
+  function cancelBoundsPersistence() {
+    if (boundsWriteTimer !== null) clearTimeoutFn(boundsWriteTimer);
+    boundsWriteTimer = null;
   }
 
   function startElapsedTimer() {
@@ -660,7 +720,8 @@ export function createOverlayController({
   function emitStatus() {
     if (destroyed) return;
     const status = getStatus();
-    if (overlayWindow && !overlayWindow.isDestroyed() && !overlayWindow.webContents.isLoadingMainFrame()) {
+    if (overlayWindow && !overlayWindow.isDestroyed() && !overlayWindow.webContents.isLoadingMainFrame()
+      && !overlayWindow.webContents.isCrashed?.()) {
       try {
         overlayWindow.webContents.send("overlay:status", status);
       } catch {
@@ -687,6 +748,8 @@ export function createOverlayController({
     show,
     hide,
     toggleVisibility,
+    setCompact,
+    toggleCompact,
     showMainWorkspace,
     focusMainAssist,
     cancelCurrentAssist,
@@ -713,19 +776,16 @@ function createProviderDto(status, assistState) {
     ? "off"
     : !status.configured
       ? "setup_required"
-      : !status.consentGranted
-        ? "approval_required"
-        : status.inFlight || assistState === "working"
-          ? "working"
-          : "ready";
+      : status.inFlight || assistState === "working"
+        ? "working"
+        : "ready";
   const labels = {
     off: "Local transcript only",
     setup_required: "ChatGPT setup required",
-    approval_required: "ChatGPT approval required",
     working: "ChatGPT is responding",
     ready: "ChatGPT ready"
   };
-  return Object.freeze({ state, label: labels[state], disclosure: PROVIDER_DISCLOSURE });
+  return Object.freeze({ state, label: labels[state] });
 }
 
 function mergeSettingsPatch(current, saved, patch) {

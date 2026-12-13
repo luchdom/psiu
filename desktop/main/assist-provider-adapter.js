@@ -20,6 +20,8 @@ async function* createProviderStream(providerController, request, externalSignal
     sessionId: request.sessionId,
     contextSnapshot: request.contextSnapshot,
     question: request.intent.question,
+    approval: request.approval,
+    ...(request.screenshot === undefined ? {} : { screenshot: request.screenshot }),
     signal: operation.signal,
     onEvent: async (event) => {
       if (event.type !== "delta") return;

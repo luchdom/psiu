@@ -1,32 +1,34 @@
-import { checkAudioInput } from "./audio-access-check.js";
+import { checkAudioInput, waitForAudioCheck } from "./audio-access-check.js";
 
-const sources = ["system", "microphone"];
+const audioSources = ["system", "microphone"];
 const readyStates = new Set(["granted", "verified", "previous"]);
 const labels = {
   unchecked: "Needs access check", checking: "Checking…", verified: "Verified", previous: "Previously checked",
   granted: "Allowed", denied: "Access is off", restricted: "Restricted by your system",
-  failed: "Needs attention", off: "Off for this meeting"
+  failed: "Needs attention", off: "Off"
 };
-const defaultNote = "The audio check is brief. Nothing is saved or transcribed.";
 
-export function createAudioPermissions({ bridge, selection, isBusy, onChange, chooseSources }) {
+export function createAudioPermissions({ bridge, selection, screenshotsSelected, settingsSurface, isBusy, onChange }) {
   const byId = id => document.getElementById(id);
-  const dialog = byId("audio-permissions-dialog");
-  const done = byId("permission-done");
   const note = byId("permission-note");
-  const rows = Object.fromEntries(sources.map(source => [source, {
+  const rows = Object.fromEntries(audioSources.map(source => [source, {
     row: byId(`permission-${source}-row`), status: byId(`permission-${source}-status`),
     action: byId(`permission-${source}-action`), settings: byId(`permission-${source}-settings`)
   }]));
+  const screen = {
+    row: byId("permission-screen-row"), status: byId("permission-screen-status"),
+    description: byId("screen-permission-description"), open: byId("permission-screen-settings"),
+    help: byId("screen-permission-help"), reveal: byId("permission-screen-reveal-app"), reopen: byId("permission-screen-reopen")
+  };
   let platform;
-  let cacheKey;
   let microphone = "unknown";
+  let screenAccess = "unknown";
+  let canRevealApp = false;
+  let openedScreenSettings = false;
   const checked = { system: "unchecked", microphone: "unchecked" };
   let pending;
+  let anotherProbeIsRunning = false;
   let refreshId = 0;
-  let timer;
-  let settingsReturn;
-  let leftWindow = false;
 
   function status(source) {
     if (!selection()[source]) return "off";
@@ -35,197 +37,182 @@ export function createAudioPermissions({ bridge, selection, isBusy, onChange, ch
       if (["denied", "restricted"].includes(microphone)) return microphone;
       if (["denied", "failed"].includes(checked.microphone)) return checked.microphone;
       if (microphone === "granted") return "granted";
+      if (platform === "darwin") return "unchecked";
     }
     return checked[source];
   }
 
+  function checking() { return Boolean(pending || anotherProbeIsRunning); }
+
   function ready() {
-    const selected = sources.filter(source => selection()[source]);
-    return !pending && selected.length > 0 && selected.every(source => readyStates.has(status(source)));
+    const active = audioSources.filter(source => selection()[source]);
+    return !checking() && active.length > 0 && active.every(source => readyStates.has(status(source)));
   }
 
+  function screenshotsReady() { return !screenshotsSelected() || screenAccess === "granted"; }
+
   function render() {
-    for (const source of sources) {
+    const disabled = !settingsSurface || isBusy() || checking();
+    for (const source of audioSources) {
       const ui = rows[source];
       const value = status(source);
       const usable = readyStates.has(value);
-      const blocked = value === "denied" || value === "restricted";
+      const nativeMicBlocked = source === "microphone" && ["denied", "restricted"].includes(microphone);
       const hasSettings = platform === "darwin" || platform === "win32";
       ui.row.dataset.ready = String(usable);
-      const label = source === "microphone" && value === "unchecked" ? "Permission needed" : labels[value];
-      if (ui.status.textContent !== label) ui.status.textContent = label;
+      ui.status.textContent = source === "microphone" && value === "unchecked" ? "Needs access" : labels[value];
       ui.status.previousElementSibling.hidden = !usable;
-      const nativeMicBlocked = source === "microphone" && ["denied", "restricted"].includes(microphone);
       ui.action.hidden = value === "off" || (source === "microphone" && usable) || (nativeMicBlocked && hasSettings);
-      ui.action.disabled = Boolean(pending);
-      ui.action.textContent = value === "checking" ? "Checking…" : usable || value === "failed" || blocked ? "Check again"
-        : source === "microphone" && platform === "darwin" ? "Allow microphone" : "Check access";
-      ui.settings.hidden = !hasSettings || (!blocked && value !== "failed");
-      ui.settings.disabled = Boolean(pending);
+      ui.action.disabled = disabled;
+      ui.action.textContent = value === "checking" ? "Checking…"
+        : source === "microphone" && platform === "darwin" && microphone !== "granted" ? "Allow microphone"
+          : usable || value === "failed" || value === "denied" ? "Check again" : "Check audio";
+      ui.settings.hidden = !hasSettings || !["denied", "restricted", "failed"].includes(value);
+      ui.settings.disabled = disabled;
     }
-    done.disabled = !ready();
+
+    const needsScreenAccess = screenshotsSelected() && screenAccess !== "granted";
+    const screenReady = screenshotsSelected() && screenAccess === "granted";
+    screen.row.dataset.ready = String(screenReady);
+    screen.description.textContent = platform === "darwin" ? "Uses Screen Recording access" : "Analyze an image of your display";
+    screen.status.textContent = screenReady ? "Allowed" : needsScreenAccess ? "Needs access" : "Off";
+    screen.status.previousElementSibling.hidden = !screenReady;
+    screen.open.hidden = !needsScreenAccess || platform !== "darwin";
+    screen.help.hidden = screen.open.hidden;
+    screen.reveal.hidden = !canRevealApp;
+    screen.reopen.hidden = !canRevealApp || !openedScreenSettings;
+    screen.open.disabled = disabled;
+    screen.reveal.disabled = disabled;
+    screen.reopen.disabled = disabled;
   }
 
   function changed() { render(); onChange(); }
 
-  // System audio has no passive Electron permission query. Save check history
-  // separately from the live capture result.
-  function rememberSystem(value) {
-    if (!cacheKey) return;
-    try {
-      localStorage.setItem(cacheKey, value ? "verified" : "unchecked");
-    } catch { /* A session can still verify access without persistent storage. */ }
-  }
-
-  function restoreSystemCheck() {
-    const saved = localStorage.getItem(cacheKey);
-    if (saved !== null) return saved === "verified";
-    if (!cacheKey.startsWith("psiu.audio-access.1/darwin/")) return false;
-
-    // Earlier Mac builds appended a version and build timestamp to the scope.
-    const legacyPrefix = `${cacheKey}/`;
-    for (let index = 0; index < localStorage.length; index += 1) {
-      const key = localStorage.key(index);
-      if (key?.startsWith(legacyPrefix) && localStorage.getItem(key) === "verified") {
-        rememberSystem(true);
-        return true;
-      }
-    }
-    return false;
+  function inform(message) {
+    note.textContent = message;
+    note.hidden = !message;
   }
 
   async function refresh() {
     const id = ++refreshId;
     const result = await bridge.getAudioPermissionStatus().catch(() => null);
     if (id !== refreshId) return;
+    const checks = result?.checks;
     const next = result?.ok ? result.microphone : "unknown";
-    let restored = false;
-    if (!cacheKey && result?.scope) {
-      cacheKey = `psiu.audio-access.1/${result.scope}`;
-      try {
-        if (checked.system === "unchecked" && restoreSystemCheck()) {
-          checked.system = "previous";
-          restored = true;
-        }
-      } catch { /* Storage is optional. */ }
-    }
-    if (next === microphone && !restored) return;
+    const nextScreen = result?.ok ? result.screen : "unknown";
+    const busy = result?.setupProbeBusy === true && !pending;
+    const available = result?.canRevealApp === true;
+    const previousSystem = checked.system;
+    const previousMicrophone = checked.microphone;
     if (next !== microphone) checked.microphone = "unchecked";
+    for (const source of audioSources) {
+      if (checks?.[source] === true && !readyStates.has(checked[source])) checked[source] = "previous";
+      if (checks?.[source] === false && checked[source] !== "denied") checked[source] = "failed";
+    }
+    if (next === microphone && nextScreen === screenAccess && busy === anotherProbeIsRunning
+      && available === canRevealApp && previousSystem === checked.system && previousMicrophone === checked.microphone) return;
     microphone = next;
+    screenAccess = nextScreen;
+    anotherProbeIsRunning = busy;
+    canRevealApp = available;
     changed();
   }
 
   function invalidate(source) {
-    if (!sources.includes(source)) return;
+    if (!audioSources.includes(source)) return;
     checked[source] = "failed";
-    if (source === "system") rememberSystem(false);
+    void bridge.invalidateAudioCheck(source).catch(() => {});
     changed();
   }
 
-  async function check(source, returning = false) {
-    if (isBusy() || pending || !dialog.open || !selection()[source]) return;
+  async function check(source) {
+    if (!settingsSurface || isBusy() || checking() || !selection()[source]) return;
     const abort = new AbortController();
-    pending = { source, abort };
-    note.textContent = defaultNote;
+    const operation = { source, abort };
+    pending = operation;
+    inform("");
     changed();
+    const timer = window.setTimeout(() => abort.abort(), 20_000);
+    let id;
+    let outcome = null;
     try {
-      if (source === "microphone" && platform === "darwin" && microphone === "not-determined") {
-        await bridge.requestMicrophoneAccess();
-        if (abort.signal.aborted) return;
-        await refresh();
-        if (!abort.signal.aborted && microphone !== "granted") {
-          note.textContent = "Allow microphone access in System Settings, or turn off this source in Meeting setup.";
-        }
+      const result = await waitForAudioCheck(bridge.beginAudioProbe(source), abort.signal, late => {
+        if (late?.ok) void bridge.finishAudioProbe(late.id).catch(() => {});
+      });
+      if (!result?.ok) throw new Error(result?.error || "Wait for the current audio check to finish.");
+      id = result.id;
+      abort.signal.throwIfAborted();
+      if (source === "microphone" && platform === "darwin" && microphone !== "granted") {
+        const result = await waitForAudioCheck(bridge.requestMicrophoneAccess(id), abort.signal);
+        outcome = result?.granted === true;
+        if (!outcome) inform("Allow microphone access in system settings or turn off this source.");
       } else {
-        await checkAudioInput(source, abort.signal);
+        if (source === "system" && platform === "darwin") {
+          const result = await waitForAudioCheck(bridge.checkSystemAudio(id), abort.signal);
+          if (!result?.ok) throw new DOMException("System audio check failed", result?.name);
+        } else {
+          await checkAudioInput(source, abort.signal);
+        }
         abort.signal.throwIfAborted();
-        checked[source] = "verified";
-        if (source === "system") rememberSystem(true);
+        outcome = true;
       }
     } catch (error) {
       if (!abort.signal.aborted) {
-        if (source === "system") rememberSystem(false);
-        if (returning && ["InvalidStateError", "NotAllowedError"].includes(error.name)) {
-          checked[source] = "unchecked";
-          note.textContent = "Choose Check access to verify the change you made in Settings.";
-        } else {
-          const denied = error.name === "NotAllowedError" || error.name === "SecurityError";
+        if (id === undefined) inform(error?.message || "The audio check could not start.");
+        else {
+          outcome = false;
+          const denied = ["NotAllowedError", "SecurityError"].includes(error?.name);
           checked[source] = denied ? "denied" : "failed";
-          note.textContent = denied
-            ? "Allow access in your system settings, then return here."
-            : `Check your ${source === "system" ? "sound output and system audio access" : "microphone input and access"}, then try again.`;
-          if (source === "system" && platform === "darwin" && !denied) {
-            note.textContent = "Check your sound output and system audio access. If access is on, quit and reopen psiu.";
-          }
+          inform(source === "system"
+            ? "Check that sound is playing and that psiu has system audio access, then try again."
+            : "Check your microphone access and try again.");
         }
-      }
+      } else if (!document.hidden) inform("The audio check ended. Try again when you're ready.");
     } finally {
-      if (pending?.abort === abort) {
+      window.clearTimeout(timer);
+      if (id !== undefined) {
+        const result = await bridge.finishAudioProbe(id, abort.signal.aborted ? null : outcome).catch(() => null);
+        if (result?.checks?.[source] === true && outcome === true && !abort.signal.aborted) checked[source] = "verified";
+      }
+      if (pending === operation) {
         pending = null;
         changed();
-        if (dialog.open && ready() && dialog.contains(document.activeElement)
-            && (document.activeElement.disabled || document.activeElement.hidden)) done.focus();
       }
+      void refresh();
     }
   }
 
-  async function goToSettings(source) {
-    if (!dialog.open || isBusy() || pending) return;
-    settingsReturn = source;
-    leftWindow = false;
-    note.textContent = source === "system" && platform === "darwin"
-      ? "Allow psiu under System Audio Recording Only, then return here."
-      : "Update access in your system settings, then return here.";
+  async function openSettings(source) {
+    if (!settingsSurface || isBusy() || checking()) return;
+    if (source === "screen") {
+      openedScreenSettings = true;
+      render();
+    }
+    inform(source === "system" && platform === "darwin"
+      ? "Allow psiu under System Audio Recording Only, then check meeting audio again." : "");
     const result = await bridge.openAudioSettings(source).catch(() => null);
-    if (!result?.ok && settingsReturn === source) {
-      settingsReturn = null;
-      note.textContent = "Open your system settings to check audio access, then return here.";
+    if (!result?.ok) inform("Open your system settings to review access, then return here.");
+  }
+
+  function cancel() { pending?.abort.abort(); }
+
+  if (settingsSurface) {
+    for (const source of audioSources) {
+      rows[source].action.addEventListener("click", () => void check(source));
+      rows[source].settings.addEventListener("click", () => void openSettings(source));
     }
+    screen.open.addEventListener("click", () => void openSettings("screen"));
+    screen.reveal.addEventListener("click", () => void bridge.revealAppForPermissions());
+    screen.reopen.addEventListener("click", () => void bridge.reopenAfterPermissions());
+    bridge.onAudioProbeCanceled?.(cancel);
   }
-
-  function onFocus() {
-    if (document.hidden || isBusy()) return;
-    void refresh();
-    if (!dialog.open || !leftWindow || !settingsReturn) return;
-    const source = settingsReturn;
-    settingsReturn = null;
-    leftWindow = false;
-    if (source === "system") void check(source, true);
-  }
-
-  function open() {
-    if (dialog.open || isBusy()) return;
-    note.textContent = defaultNote;
-    render();
-    dialog.showModal();
-    byId("audio-permissions-title").focus();
-    void refresh();
-    timer = window.setInterval(() => { if (!document.hidden && !isBusy()) void refresh(); }, 1200);
-  }
-
-  function cancel() {
-    settingsReturn = null;
-    window.clearInterval(timer);
-    if (!pending) return;
-    const previous = pending;
-    pending = null;
-    previous.abort.abort();
-    changed();
-  }
-
-  for (const source of sources) {
-    rows[source].action.addEventListener("click", () => void check(source));
-    rows[source].settings.addEventListener("click", () => void goToSettings(source));
-  }
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) onFocus(); });
-  window.addEventListener("blur", () => { if (settingsReturn) leftWindow = true; });
-  window.addEventListener("focus", onFocus);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) cancel();
+    else void refresh();
+  });
+  window.addEventListener("focus", () => void refresh());
   window.addEventListener("pagehide", cancel);
-  byId("close-audio-permissions").addEventListener("click", () => dialog.close());
-  done.addEventListener("click", () => { if (ready()) dialog.close(); });
-  byId("permission-choose-sources").addEventListener("click", () => { dialog.close(); chooseSources(); });
-  dialog.addEventListener("close", () => { if (!dialog.open) cancel(); });
-  return { open, ready, render, refresh, invalidate, cancel,
+  return { ready, screenshotsReady, checking, render, refresh, invalidate, cancel,
     setPlatform(value) { platform = value; }
   };
 }
