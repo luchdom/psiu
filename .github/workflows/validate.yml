@@ -63,6 +63,8 @@ jobs:
       - name: Build standalone runtime and SBOM
         env:
           MEETING_TRANSCRIBER_REQUIRE_PYTHON_PATCH: 3.12.10
+          # Parakeet's native helper requires Swift 6.2.
+          DEVELOPER_DIR: ${{ runner.os == 'macOS' && '/Applications/Xcode_26.3.app/Contents/Developer' || '' }}
         run: pnpm run prepare:distribution
       - name: Build unpacked app
         run: pnpm exec electron-builder --dir
