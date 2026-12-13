@@ -11,7 +11,7 @@ test("settings leads with a polite local-engine doctor and fixed remediation act
   const doctor = html.slice(html.indexOf('id="engine-setup-card"'), speakerLabels);
 
   assert.match(html, /aria-label="Settings sections"/);
-  assert.match(html, /data-target="engine-settings-heading"><span data-icon="cpu"><\/span>Local engine</);
+  assert.match(html, /class="meeting-setup-group" aria-labelledby="engine-settings-heading"/);
   assert.equal(localEngine > 0 && localEngine < speakerLabels, true);
   assert.match(doctor, /aria-live="polite"/);
   assert.doesNotMatch(doctor, /role="alert"/);
@@ -35,8 +35,8 @@ test("setup readiness fails closed and remediation stays state-specific", async 
     assert.match(app, new RegExp(`"${state}"`));
   }
   assert.match(app, /bridge\.getEnginePrerequisites\(\)/);
-  assert.match(app, /else if \(!state\.active && !isEngineSetupReady\(\)\) openSettings\(\)/);
-  assert.match(app, /action: "Open setup"/);
+  assert.match(app, /if \(!isEngineSetupReady\(\) \|\| !modelCatalog\)[^]*?heading: "engine-settings-heading"/);
+  assert.match(app, /action: "Review meeting setup"/);
   assert.match(app, /\["python_missing", "python_unsupported"\]\.includes\(engineSetup\.state\)/);
   assert.match(app, /\["components_missing", "components_broken"\]\.includes\(engineSetup\.state\)[^]*?engineSetup\.sourceSetupAvailable/);
   assert.match(app, /bridge\.openPythonDownloadPage\(\)/);

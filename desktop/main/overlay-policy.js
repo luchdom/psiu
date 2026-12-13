@@ -14,8 +14,8 @@ const PERSISTED_KEYS = Object.freeze([
 const PERSISTED_KEY_SET = new Set(PERSISTED_KEYS);
 const PATCH_KEY_SET = new Set(PERSISTED_KEYS.filter((key) => key !== "version"));
 const MAX_DIP_VALUE = 1_000_000;
-const DEFAULT_WIDTH = 560;
-const DEFAULT_HEIGHT = 360;
+const DEFAULT_WIDTH = 960;
+const DEFAULT_HEIGHT = 600;
 const DEFAULT_MARGIN = 24;
 
 export const DEFAULT_OVERLAY_SETTINGS = freezeSettings({

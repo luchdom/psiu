@@ -95,6 +95,23 @@ test("register false and register throws become visible unavailable states", () 
   assert.equal(status.canEnableClickThrough, false);
 });
 
+test("screenshot shortcut conflicts leave the one-line shortcut usable", () => {
+  const globalShortcut = new FakeGlobalShortcut();
+  const calls = [];
+  globalShortcut.queueRegisterResults(DEFAULT_SHORTCUTS.screenshotAssist, false);
+  const registry = createShortcutRegistry({
+    globalShortcut,
+    handlers: createHandlers((action) => calls.push(action))
+  });
+
+  const status = registry.registerAll();
+
+  assert.equal(findStatus(status, "screenshotAssist").state, "unavailable");
+  assert.equal(findStatus(status, "compactOverlay").state, "registered");
+  globalShortcut.callbacks.get(DEFAULT_SHORTCUTS.compactOverlay)();
+  assert.deepEqual(calls, ["compactOverlay"]);
+});
+
 test("click-through cannot run after its show/recovery shortcut is unregistered", () => {
   const globalShortcut = new FakeGlobalShortcut();
   let clickThroughCalls = 0;

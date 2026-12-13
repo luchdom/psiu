@@ -1,12 +1,33 @@
 import { requestSystemAudio } from "./capture-controller.js";
 
+export function waitForAudioCheck(operation, signal, discard) {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+    operation.then(value => {
+      signal.removeEventListener("abort", abort);
+      if (signal.aborted) discard?.(value);
+      else resolve(value);
+    }, error => {
+      signal.removeEventListener("abort", abort);
+      reject(error);
+    });
+  });
+}
+
+function stopTracks(stream) {
+  for (const track of stream.getTracks()) track.stop();
+}
+
 // Read one delivered frame from the input itself. A silent frame is valid.
 // Close the frame without copying its samples or passing it to transcription.
 export async function checkAudioInput(source, signal) {
   signal.throwIfAborted();
-  const stream = source === "system"
-    ? await requestSystemAudio()
-    : await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+  const request = source === "system"
+    ? requestSystemAudio()
+    : navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+  const stream = await waitForAudioCheck(request, signal, stopTracks);
   const track = stream.getAudioTracks()[0];
   const failed = () => new DOMException("Audio input did not start", "NotReadableError");
   let reader;
@@ -34,7 +55,7 @@ export async function checkAudioInput(source, signal) {
     clearTimeout(timer);
     signal.removeEventListener("abort", cancelRead);
     track?.removeEventListener("ended", cancelRead);
-    for (const item of stream.getTracks()) item.stop();
+    stopTracks(stream);
     if (reader) {
       await reader.cancel().catch(() => {});
       reader.releaseLock();

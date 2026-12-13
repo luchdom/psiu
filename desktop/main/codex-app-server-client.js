@@ -180,7 +180,7 @@ export class CodexAppServerClient extends EventEmitter {
     return tracked;
   }
 
-  async request(method, params) {
+  async request(method, params, { beforeSend } = {}) {
     if (!ALLOWED_METHODS.has(method)) {
       throw new CodexAppServerError(
         "app_server_method_rejected",
@@ -188,6 +188,7 @@ export class CodexAppServerClient extends EventEmitter {
       );
     }
     await this.start();
+    beforeSend?.();
     return this.#sendRequest(method, params);
   }
 

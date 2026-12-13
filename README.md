@@ -11,18 +11,17 @@ psiu transcribes meetings live on macOS and Windows. Follow the conversation in 
 
 ## Start a meeting
 
-1. Open **Meeting setup**. Choose **Meeting audio** for sound from your computer, **Your microphone** for your voice, or both.
-2. Choose **Review permissions**. Run the checks for your selected sources, respond to any system prompts, then choose **Done**.
-3. Once everyone has agreed, choose **Start transcription** and confirm. The first session may take longer while psiu downloads the selected model.
-4. Choose **Stop transcription** when the meeting ends. Save a Markdown transcript or open **Debrief** to create an editable summary on your device.
+1. In **Meeting setup**, choose your audio sources, check their permissions, and set up any Copilot features you want. On macOS, Copilot screenshots need Screen Recording access. Turn screenshots off to keep using text Copilot without that permission.
+2. Choose **Open overlay** when setup is ready. Once everyone has agreed, choose **Start transcription** and confirm. First use may download the selected local model.
+3. Choose **Stop transcription** when the meeting ends. Save a Markdown transcript or open **Debrief** to create an editable summary on your device.
 
-Use **Translate** to enable English-to-Brazilian-Portuguese translation before a meeting. The original English stays visible above the translation. The compact companion window lets you follow recent speech while another app is in front.
+Use **Translate** to enable English-to-Brazilian-Portuguese translation before a meeting. The original English stays visible above the translation. The overlay lets you follow speech and use Copilot while another app is in front.
 
 ## What stays on your device
 
 psiu processes audio in memory. Transcription, translation, and the debrief run locally. You choose where to save the text.
 
-Copilot is optional. Each time you choose **Send to ChatGPT**, it shares your question, finalized transcript context, meeting profile, and any private notes you selected. Sending requires your approval for the current meeting. **Review context** shows the selection, and **Settings > Copilot privacy** explains how sharing works.
+Copilot is optional. Each time you choose **Send to ChatGPT**, it shares your question, finalized transcript context, meeting profile, and any private notes you selected. **Analyze screenshot** includes one image of the display containing the overlay and returns the answer in Copilot. **Settings > Meeting setup** holds the ChatGPT model, default context, and screenshot shortcut.
 
 <a id="bootstrap-from-source"></a>
 

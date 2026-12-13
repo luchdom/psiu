@@ -55,8 +55,10 @@ test("canceling a permission check stops a stream that arrives after the OS prom
   const abort = new AbortController();
   const result = checkAudioInput("system", abort.signal);
   abort.abort();
-  release();
   await assert.rejects(result, { name: "AbortError" });
+  assert.equal(audio.track.readyState, "live");
+  release();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(audio.input, undefined);
   assert.equal(audio.track.readyState, "ended");
   assert.ok(audio.video.stopped);

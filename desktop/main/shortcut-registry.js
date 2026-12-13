@@ -17,6 +17,16 @@ export const SHORTCUT_DEFINITIONS = Object.freeze([
     accelerator: "CommandOrControl+Shift+Esc"
   }),
   Object.freeze({
+    action: "screenshotAssist",
+    label: "Analyze screenshot",
+    accelerator: "CommandOrControl+Shift+Y"
+  }),
+  Object.freeze({
+    action: "compactOverlay",
+    label: "Toggle one-line view",
+    accelerator: "CommandOrControl+Shift+M"
+  }),
+  Object.freeze({
     action: "opacityUp",
     label: "Increase overlay opacity",
     accelerator: "CommandOrControl+Alt+Up"

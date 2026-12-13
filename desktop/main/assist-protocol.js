@@ -153,10 +153,13 @@ export function sanitizeAssistError(error) {
     ["provider_timeout", ["The assistance request timed out.", true]],
     ["provider_authentication_failed", ["The assistance provider rejected the saved credential.", false]],
     ["provider_rate_limited", ["The assistance provider is rate limiting requests.", true]],
+    ["provider_rate_limit", ["Wait a moment before asking Copilot again.", true]],
+    ["session_request_limit", ["This meeting has reached its Copilot request limit.", false]],
     ["provider_unavailable", ["The assistance provider is temporarily unavailable.", true]],
     ["provider_network_error", ["The assistance provider could not be reached.", true]],
     ["provider_output_too_large", ["The assistance response exceeded the local safety limit.", false]],
     ["provider_protocol_error", ["The assistance provider returned an invalid response.", false]],
+    ["screenshot_model_unsupported", ["The connected ChatGPT model does not support screenshots.", false]],
     ["provider_request_aborted", ["The assistance request was canceled.", false]]
   ]);
   const entry = known.get(error?.code);

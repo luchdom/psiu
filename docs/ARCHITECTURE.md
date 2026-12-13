@@ -28,20 +28,21 @@ When both sources are selected, microphone acquisition requests `echoCancellatio
 
 ### Desktop main process
 
-- Owns the Electron workspace and compact overlay windows, single-instance lock, native tray, OS login-item integration, OS media permissions, system-loopback selection, settings persistence, safe local export, and sidecar lifecycle.
+- Owns the Electron workspace overlay and regular Settings window, single-instance lock, native tray, OS login-item integration, OS media permissions, system-loopback selection, settings persistence, safe local export, and sidecar lifecycle.
 - Validates every renderer command and every sidecar event at the IPC boundary.
 - Loads the bundled model manifest and exposes only a sanitized catalog data-transfer object (DTO) containing public IDs and presentation metadata. Repository revisions, URLs, hashes, and local cache paths do not cross into the renderer.
 - Relays only allowlisted model-preparation phases; app-owned cache paths and download internals never cross into the renderer.
 - Owns native file/folder pickers and every file write. The sandboxed renderer may display the selected transcript-directory path, but it cannot submit an arbitrary path or perform filesystem operations.
 - Owns the optional hosted-provider boundary: immutable built-in profile catalog, operating-system-encrypted private context store, exact profile/pack-revision freeze at meeting start, canonical finalized-segment context buffer, content-free size preview, frozen bounded request snapshot, meeting-scoped versioned consent, pinned Codex App Server lifecycle, managed ChatGPT authentication, isolated ephemeral threads, request bounds, cancellation, identity sequencing, and sanitized errors. Provider initialization and request failure are isolated so neither can block local transcription.
 - Owns the separate bounded `DebriefContextBuffer`, starts it only after backend start succeeds, ingests finalized original segments and newer revisions, retains complete or incomplete stopped context, runs the deterministic local extractor only after explicit generation, and owns bounded clipboard/native Markdown export plus explicit source-data deletion. This path has no hosted-provider, authentication, consent, profile, or private-pack authority.
-- Owns overlay policy, bounded finalized-segment/suggestion projection, versioned overlay-settings persistence, independent global-shortcut registration, transient click-through recovery, display clamping/recovery, and exact-window IPC authorization. Overlay or shortcut failure remains optional and cannot block the local capture/sidecar path.
+- Owns overlay policy, versioned overlay-settings persistence, independent global-shortcut registration, transient click-through and compact mode, display recovery, and exact-window IPC authorization. Shortcut failures leave the matching controls available.
 - Does not log stderr, PCM, transcript text, or participant data.
 
 ### Sandboxed renderer
 
 - Starts transcription only after the selected sources pass setup and the user confirms the meeting. An explicit device check can open an input briefly. It closes the first delivered audio frame without copying its samples. It does not start the backend.
 - Stops Chromium's required display video track immediately; video frames are never read or stored.
+- On macOS, a hidden, sandboxed audio window with a separate in-memory session runs the audio check and recording. Its permission handler supplies only its own frame and system audio and its preload carries only status and audio packets. Settings and the overlay have no display-capture permission. Main records only the delivered-frame result of the check and destroys the audio window when the check or recording ends.
 - Uses an `AudioWorklet` and deterministic streaming resampler to produce signed 16-bit little-endian, mono, 16 kHz packets.
 - Builds the model picker from the sanitized catalog instead of maintaining a second model allowlist.
 - Reconciles stable segment IDs by increasing revision, applies translation updates only to an existing finalized exact revision, assigns first-seen friendly labels, applies session-local manual aliases, preserves original text as canonical, and exports finalized text only.
@@ -68,36 +69,65 @@ When both sources are selected, microphone acquisition requests `echoCancellatio
 
 The protocol is documented in [backend/README.md](../backend/README.md).
 
-## Overt workspace and companion boundary
+## Overlay workspace and Settings boundary
 
-The desktop workspace opens to the transcript. The transport provides Start, Stop and Meeting setup. Copilot and Debrief share an optional pane. Below 800 CSS pixels the pane replaces the reading area until closed. The main process retains ownership of data access and consent. [Desktop design system](../DESIGN.md)
+The app opens Settings at Meeting setup. The floating overlay is the sole live
+workspace and retains the Start, Stop, transcription, translation, Copilot,
+and debrief controls. Copilot, Context, and Debrief are explicit workspace
+views. The wide split reading area can be resized by pointer or keyboard.
+Below 800 CSS pixels the selected pane fills the reading area.
 
-Recording and hosted assistance use separate gates. Every local Start opens a renderer-owned modal that states audio stays local/not saved and requires the user to confirm participant knowledge and recording permission before capture APIs are called. Each ChatGPT transmission separately requires the current meeting disclosure plus an explicit Send. Accepting either gate does not accept the other; neither profile/private-context setup nor provider consent starts audio capture.
+Both windows load the production workspace document with separate, exact frame
+identities. Main authorizes recording, PCM ingestion, transcript, debrief and
+hosted requests only from the overlay. Settings can read device access and run
+an explicitly requested, idle audio probe on its exact main frame. The probe
+uses one source-specific authorization. Its loopback grant supplies only the
+Settings frame for Chromium’s video track, which the renderer stops without
+reading frames. The audio check closes the first delivered frame without
+copying it. A hidden, reloaded or closed Settings window invalidates the grant
+and cancels the probe. A canceled acquisition releases the Start check and
+stops any tracks that arrive late. Only an idle Settings action can ask macOS
+for microphone access. The main process saves the audio check, importing
+earlier system-audio checks from the existing Chromium profile once.
 
-The compact overlay is created by main as a separate window and starts hidden. Meeting lifecycle updates its content and state but never reveal, focus, or activate it; only an explicit workspace or Settings action, the global Show/Hide shortcut, or an explicit reset may show it. An already-visible overlay continues updating without stealing focus. The complete state vocabulary is **Ready — not recording**, **Preparing — not recording**, **Recording and transcribing**, **Needs attention**, and **Stopped — not recording**. Show/Hide never changes capture state, and meeting stop or replacement clears the projected meeting content.
+Settings shows the engine, source and optional Copilot readiness together.
+Main checks the selected features before Start and checks access again before
+opening audio. A meeting receives media and PCM only for its selected audio
+sources. Screen Recording gates Start for meetings configured to use
+screenshots. A setup check reads the OS permission state without capturing an
+image. The screenshot request checks the permission again before and after
+source enumeration. An unexpected loss of the grant affects only screenshots.
 
-`runtime-lifecycle.js` owns capture-generation invalidation and fail-closed cleanup across power suspend/resume and main-renderer failure. An interruption invalidates an async Start before it can become active, cancels Assist/provider work, finalizes retained debrief context as incomplete before backend stop, clears transient/autosave ownership, and latches error presentation until a new explicit Start. Duplicate native events coalesce. Overlay-renderer recovery is separately bounded and cannot stop or start capture. Renderer capture monitoring also treats prolonged mute, a suspended audio context, and a packet stall as explicit interruptions; it never silently auto-resumes a meeting after an uncertain gap.
+Settings can manage accounts and context packs locally. Its overlay status
+contains window preferences and shortcut availability. It receives no meeting
+transcript, screenshot, audio stream, debrief, or Copilot output. Closing or
+reloading Settings preserves active capture. Workspace failure or replacement
+uses the existing fail-closed runtime cleanup.
 
-Overlay projection is finalized-only and bounded independently from the canonical stores: no more than two segments, each no more than 2,000 characters, plus the latest explicitly requested suggestion up to 4,000 characters. It receives no draft transcript, raw audio, provider question, private-pack body, authentication data, or provider-send capability. The overlay preload exposes only status read/subscription, Show workspace, Open Copilot, and Hide; every start, consent, Review, and Send action remains in the full workspace.
-
-The version-1 overlay settings schema defaults to **Accessible** mode, opacity 1, and a safe 560 × 360 DIP location with a 420 × 300 DIP minimum. Accessible mode is always fully opaque. **Private** mode permits only **60–100%** opacity and requests platform content protection, but its disclosure explicitly says this is a privacy aid rather than stealth or guaranteed invisibility. Only schema version, mode, opacity, validated bounds, and display identity are persisted in `overlay-settings.json`; transcript/provider content, visibility, click-through, and shortcut state are not. Invalid persisted state falls back to the accessible opaque default.
-
-Click-through is transient and valid only in Private mode while the Show/Hide recovery shortcut is registered. Main makes the window non-focusable while it is active and disables it if the recovery shortcut is lost, Show recovers the window, Accessible mode is restored, settings are reset, or the app restarts.
-
-Global accelerators are fixed and independently available:
+The overlay starts hidden and appears after an explicit action. The app shows
+recording state in the workspace and keeps the existing Start confirmation.
+Private mode uses a 60–100 percent opacity range and requests native content
+protection. Accessible mode stays opaque. Only mode, saved opacity, expanded
+bounds, display identity, and schema version persist. Click-through requires a
+registered recovery shortcut. Compact mode temporarily resizes the native
+window and shows the latest completed Copilot answer in one line. Restoring or
+moving the compact window preserves the expanded size.
 
 | Main-owned action | Accelerator |
 | --- | --- |
-| Show/hide overlay | `CommandOrControl+Shift+Space` |
-| Focus Copilot in workspace | `CommandOrControl+Shift+A` |
-| Cancel current Copilot request | `CommandOrControl+Shift+Esc` |
-| Increase private opacity by 5% | `CommandOrControl+Alt+Up` |
-| Decrease private opacity by 5% | `CommandOrControl+Alt+Down` |
+| Show or hide overlay | `CommandOrControl+Shift+Space` |
+| Focus Copilot | `CommandOrControl+Shift+A` |
+| Cancel Copilot request | `CommandOrControl+Shift+Esc` |
+| Analyze screenshot | `CommandOrControl+Shift+Y` |
+| Toggle one-line view | `CommandOrControl+Shift+M` |
+| Increase private opacity by 5 percent | `CommandOrControl+Alt+Up` |
+| Decrease private opacity by 5 percent | `CommandOrControl+Alt+Down` |
 | Toggle private click-through | `CommandOrControl+Shift+X` |
 
-Each registration has its own registered/unavailable/blocked/unregistered status and sanitized reason. A conflict cannot disable unrelated shortcuts. Retry attempts unavailable registrations and recovers Show/Hide before click-through; Reset unregisters only app-owned accelerators and restores defaults. Generation checks prevent callbacks from stale registrations from changing current state.
-
-The overlay `BrowserWindow` is non-transparent and uses context isolation, sandboxing, disabled Node integration/devtools, web security, a restrictive content-security policy, denied new windows, and navigation locked to its exact local document. Dedicated preload and main IPC surfaces validate the exact main frame, argument count, and bounded DTO shape. Move/resize persistence is debounced; display add/remove/metrics changes are also debounced and clamp the overlay into an available work area. Missing displays and Reset recover it to the primary/available display in an opaque, focusable, non-click-through state.
+Shortcut registration and recovery are independent for each action. The
+windows use context isolation, sandboxing, disabled Node integration, and
+navigation restricted to their assigned local URL. Main debounces expanded
+placement writes and recovers the overlay when displays change.
 
 ## Local post-meeting debrief boundary
 
@@ -143,29 +173,42 @@ The main process exposes a sanitized catalog DTO for display and settings valida
 
 ## Hosted assistance boundary
 
-Hosted assistance is Off by default. While Off, status reads short-circuit before the Codex executable is started. Choosing ChatGPT, a meeting profile, or private context sends no meeting content. Account/model management may contact OpenAI but carries no meeting content. A meeting-content model request is possible only from the explicit Assist Send path after the current meeting has finalized text and the exact current disclosure is accepted.
+Hosted assistance is Off by default. While Off, status reads short-circuit before the Codex executable is started. Choosing ChatGPT, a meeting profile, or private context sends no meeting content. Account/model management may contact OpenAI but carries no meeting content. The trusted overlay authorizes one request from Send to ChatGPT or Analyze screenshot. Text requests require finalized speech. Image requests can run earlier in an active meeting.
 
-The main process starts the exact packaged Codex App Server executable and requests its managed ChatGPT browser sign-in flow. Main opens the allowlisted OpenAI/ChatGPT URL itself; the renderer receives only bounded connection states and flags (`signed_out`, `signed_in`, `wrong_method`, `unavailable`, or `sign_out_failed`, plus login pending/failed), plan/runtime/model metadata, and no account identity. It never receives the URL, tokens, account email, account ID, or a credential path. Codex owns credential persistence and refresh in an app-local `CODEX_HOME`, configured to use the operating-system keyring. Sign out cancels provider work, clears meeting consent, signs the app-local Codex account out, and turns hosted assistance Off.
+The main process starts the exact packaged Codex App Server executable and requests its managed ChatGPT browser sign-in flow. Main opens the allowlisted OpenAI/ChatGPT URL itself; the renderer receives only bounded connection states and flags (`signed_out`, `signed_in`, `wrong_method`, `unavailable`, or `sign_out_failed`, plus login pending/failed), plan/runtime/model metadata, and no account identity. It never receives the URL, tokens, account email, account ID, or a credential path. Codex owns credential persistence and refresh in an app-local `CODEX_HOME`, configured to use the operating-system keyring. Sign out cancels provider work, clears screenshot shortcut approval, signs the app-local Codex account out, and turns hosted assistance Off.
 
 The App Server runs over stdio from a pinned Codex `0.144.5` executable in a main-owned isolated workspace. The client allowlists only account read/login/cancel/logout, model listing, ephemeral thread start, turn start, and turn interrupt. It rejects every server-initiated request. The built-in `openai` model provider is forced and the MCP-server table is emptied. Shell/unified execution, browser control, apps/connectors, MCP, web search, remote plugins, external full-access integrations, hooks, and tool network access are disabled in configuration; the child inherits only a small allowlist of non-secret operating-system environment variables. Unexpected tool/process/filesystem/MCP activity aborts the request.
 
-The versioned profile catalog is deeply immutable and contains six built-ins: **General**, **Sales**, **Interview**, **Presentation**, **Leadership / negotiation**, and **Custom**. Each profile fixes its public response style, limitations, compatible context categories, quick-action prompts, and internal app guidance. **Custom** is therefore a broad built-in preference, not a renderer-authored system prompt. A quick action only assigns its prompt to the explicit question field and focuses the field; it does not alter consent or invoke Send.
+The versioned profile catalog is deeply immutable and contains six built-ins: **General**, **Sales**, **Interview**, **Presentation**, **Leadership / negotiation**, and **Custom**. Each profile fixes its response style, limitations, compatible context categories, and app guidance. **Custom** is a broad built-in preference.
 
 The private-context store accepts plain text or Markdown-formatted text in seven fixed categories: objective, talking points, job description, resume, product facts, presentation notes, and custom notes. Main encrypts the entire versioned JSON store with Electron `safeStorage`, writes the ciphertext wrapper atomically with restrictive file mode under `userData`, and fails closed when OS encryption is unavailable or the store is invalid. An unreadable store is never treated as empty or overwritten: renderer pack mutations are disabled while the immutable profile catalog and local transcription remain available. Windows maps `safeStorage` to DPAPI and macOS to Keychain. The current bounds are 24 stored items, 12 selected items, 120 characters/240 UTF-8 bytes per name, 32,000 characters/65,536 UTF-8 bytes per body, 262,144 UTF-8 bytes across all stored names and bodies, a 393,216-byte plaintext-store cap, and a 786,432-byte encrypted-wrapper cap.
 
-Pack create begins at revision 1; update and delete require an exact positive revision and updates increment it. Before starting the sidecar, main resolves the chosen profile ID/version and each selected pack ID/revision, rejects duplicates, stale revisions, missing packs, over-limit selection, and profile-incompatible categories, then freezes the normalized profile and pack bodies in the Assist session context. The renderer locks profile and pack controls for the active meeting. Pack bodies cross preload only through the narrow local context-pack library and CRUD contracts; they never enter Assist status, request-preview, or Review-context summaries, which expose only profile identity and pack category/name/byte counts.
+Pack create begins at revision 1; update and delete require an exact positive revision and updates increment it. Settings stores only the profile ID/version and selected pack ID/revision pairs. Main validates the selection and resolves the same references at meeting start. It freezes the resolved profile and pack bodies for that meeting. Missing, stale, or unreadable packs block hosted requests for that meeting while local transcription proceeds. Pack bodies cross preload only through the narrow local context-pack library and CRUD contracts; they never enter Assist status, request-preview, or Review-context summaries, which expose only profile identity and pack category/name/byte counts.
 
 For each approved Send, main creates a new `ephemeral: true` Codex thread with a read-only sandbox and no approval prompts, then starts one bounded turn. The renderer cannot supply a provider endpoint, system/developer policy, tools, conversation/thread ID, metadata, prior response, or arbitrary context payload. One request may be in flight, with no application-level queue or repeated turn, a 20-second timeout, 32,768-byte accepted-text cap, five-second minimum interval, and six-request meeting cap. Codex may retry a transient connection to the same OpenAI service internally. Provider Off returns before Codex startup, context serialization, or network activity.
 
-The signed-in account's compatible model catalog comes from Codex App Server and main chooses from a fixed preference order. Hosted model identifiers are not downloaded artifacts and the provider may update behavior behind an identifier. Immutable revision and artifact-hash guarantees apply only to local models; the bundled Codex runtime itself is pinned and its distribution artifact is digest-verified.
+The signed-in model catalog comes from Codex App Server. Main binds each paginated read to its original account revision and validates the saved selection against that catalog. Automatic follows the existing priority order with a preference for image-capable models. An explicitly selected model must exist and support the requested input. Hosted model identifiers are not downloaded artifacts and the provider may update behavior behind an identifier. Immutable revision and artifact-hash guarantees apply only to local models; the bundled Codex runtime itself is pinned and its distribution artifact is digest-verified.
 
-The versioned disclosure is the single main-owned source of UI copy and fixed Privacy, Data controls, and Usage link IDs. Consent is exact-version and scoped to the active meeting. Review optionally shows the bounded transcript shape and a content-free summary of the meeting-start profile/packs, then returns the user to the question. Every explicit Send preflight asks main to combine that frozen session context with canonical transcript context at one revision into a fresh one-use object: no more than the newest 48 final segments, 15 minutes, or 12,000 transcript characters. The request consumes that exact main object and never silently resnapshots; another Send obtains another transcript snapshot while retaining the meeting-start profile and exact pack revisions, and meeting start/end clears any unused request object. A new final after freezing does not mutate or invalidate the request, and the renderer marks the result stale against the newer canonical transcript revision.
+The versioned disclosure is the single main-owned source of UI copy and fixed Privacy, Data controls, and Usage link IDs. Main issues a single-use approval tied to the current disclosure and exact request context. Before the provider writes the turn, the operation revalidates the trusted frame, session, connection, selected model, and cancellation state. Context previews show the bounded transcript and a content-free summary of the meeting-start profile and packs. Every explicit Send preflight asks main to combine that frozen session context with canonical transcript context at one revision into a fresh one-use object: no more than the newest 48 final segments, 15 minutes, or 12,000 transcript characters. The request consumes that exact main object and never silently resnapshots; another Send obtains another transcript snapshot while retaining the meeting-start profile and exact pack revisions, and meeting start/end clears any unused request object. A new final after freezing does not mutate or invalidate the request, and the renderer marks the result stale against the newer canonical transcript revision.
 
-The local frozen snapshot retains profile and pack IDs/revisions plus segment IDs/revisions, timing, track, language, and anonymous speaker IDs for validation and stale identity. Before transport, main projects only the shown built-in profile's name, version, response style, fixed limitations, and app guidance; each selected private pack's category, name, and body; and original finalized transcript text, timestamps, and anonymous speaker/source label. The renderer contributes only the explicit question. Unselected packs, local profile/pack/segment IDs and revisions, track/language metadata, manual renderer-only aliases, audio, provisional text, local translations, hidden metadata, prior assistance conversation, existing ChatGPT conversations, custom GPTs, apps, and connectors do not enter the provider input. Authentication remains inside Codex and the profile/private-pack projection occurs only on the explicit consent-gated Send path.
+The labeled screenshot button authorizes one capture. The global shortcut
+requires a stored approval for the current disclosure. A keypress issues
+one short-lived ticket for the current frame, meeting and display. Main
+captures the display containing the overlay and bounds the image at
+1280 × 800 pixels and 384 KiB of JPEG. It rechecks the display and shortcut
+approval at the turn write. The renderer receives a receipt event, and image
+bytes stay in main for one ephemeral turn.
+
+The renderer snapshots the current cancellation generation when the user
+starts a request. Main advances that generation on native Cancel, meeting
+teardown, or an account change. This invalidates a request even when the
+renderer is still waiting for the context snapshot.
+
+The local frozen snapshot retains profile and pack IDs/revisions plus segment IDs/revisions, timing, track, language, and anonymous speaker IDs for validation and stale identity. Before transport, main projects only the shown built-in profile's name, version, response style, fixed limitations, and app guidance; each selected private pack's category, name, and body; and original finalized transcript text, timestamps, and anonymous speaker/source label. The renderer contributes only the explicit question. Unselected packs, local profile/pack/segment IDs and revisions, track/language metadata, manual renderer-only aliases, audio, provisional text, local translations, hidden metadata, prior assistance conversation, existing ChatGPT conversations, custom GPTs, apps, and connectors do not enter the provider input. Authentication remains inside Codex and main projects profile and private packs only for an explicit request.
 
 Before Send becomes eligible, main serializes that projected profile, selected packs, and transcript to build a content-free request preview. If the complete provider-context JSON exceeds 65,536 UTF-8 bytes, preview returns a sanitized blocked state and Send fails closed before Codex startup or network activity. The preview exposes total/component byte counts, profile name/version, pack category/name, and transcript count/time range, but no private pack bodies.
 
-The assistance controller treats transcript and private-pack bodies as untrusted input, treats the built-in profile as an app-owned response preference, allows no tools or external actions, and emits a strictly sequenced request/session/context envelope. Stop, restart, cancellation, provider changes, consent withdrawal, sign out, timeout, and supersession abort work and prevent stale output from attaching to another meeting. Provider failure never changes sidecar capture/start/stop/finalization and never mutates `TranscriptStore` or transcript exports.
+The assistance controller treats transcript and private-pack bodies as untrusted input, treats the built-in profile as an app-owned response preference, allows no tools or external actions, and emits a strictly sequenced request/session/context envelope. Stop, restart, cancellation, provider changes, screenshot shortcut revocation, sign out, timeout, and supersession abort work and prevent stale output from attaching to another meeting. Provider failure never changes sidecar capture/start/stop/finalization and never mutates `TranscriptStore` or transcript exports.
 
 The ChatGPT adapter buffers agent deltas and releases text only after the authoritative completed agent message and completed turn agree exactly. It maps that text only to the `suggestion` channel. Although the local typed protocol can represent other channels and citations for deterministic testing or a future structured provider, this release does not infer transcript facts, citations, supporting points, or uncertainty labels from raw model text.
 
@@ -202,9 +245,9 @@ This boundary lets a future engine use a native streaming recognizer, local WebS
 - A final ASR failure or inference overload produces a non-success session reason. The main process then blocks autosave so an incomplete transcript is never announced as successfully saved.
 - Voice identity, voice enrollment, cloud summaries, automatic/background advice, and external actions require separate opt-in designs.
 - The local debrief is explicitly generated, deterministic, extractive, original-text-only, and memory-only until explicit Markdown export. It cannot access the hosted provider, authentication, consent, meeting-profile, private-pack, or external-action paths. Draft clear and retained-source deletion are separate, and neither silently deletes the transcript, Copilot response, private packs, or a user-owned export.
-- Hosted assistance remains Off by default. ChatGPT connection/profile selection, private-context management, setup, and Assist review send no meeting content. The explicit Send action requires current-version consent for the active meeting and can transmit only the shown built-in profile, exact meeting-start-selected private pack bodies, bounded finalized transcript, and the user's question. It excludes audio, drafts, local translations, unselected packs, manual speaker names, prior assistance conversation, existing ChatGPT conversations, custom GPTs, apps, and connectors.
+- Hosted assistance remains Off by default. ChatGPT connection/profile selection, private-context management, setup, and Assist review send no meeting content. One explicit request for the active meeting can transmit the shown built-in profile, exact meeting-start-selected private pack bodies, bounded finalized transcript, and the user's question. Analyze screenshot can additionally send one bounded image. It excludes audio, drafts, local translations, unselected packs, manual speaker names, prior assistance conversation, existing ChatGPT conversations, custom GPTs, apps, and connectors.
 - The overlay is overt and fully opaque by default. Private mode's content-protection request and reduced opacity are a non-guarantee privacy aid, never a promise that meeting or capture software cannot see the window.
-- Only two bounded finalized segments and the latest bounded suggestion cross into overlay state. Private-pack bodies, questions, authentication data, audio, drafts, and provider-send APIs do not.
+- Settings receives a content-free window status. Recording and Copilot requests belong to the workspace overlay.
 - Windows endpoint loopback can include notifications and unrelated application sounds. Process-scoped capture is a later privacy improvement.
 
 ## Platform boundary
@@ -227,7 +270,7 @@ The automated soak compresses 60 virtual minutes into a deterministic queue/stat
 
 A one-sentence English-to-pt-BR smoke completed in 0.109 seconds on the validated Windows machine. The v0.9.2 strict wall-clock run then delivered all 18,000 real-time packets, emitted a non-empty pt-BR-labeled payload for all 287 non-empty final segments, skipped one empty final, emitted no warnings or errors, and stopped the decoder and sidecar cleanly with empty stderr. Resident memory peaked at 1,341.5 MiB, while private-memory medians decreased by 50.1 MiB from the first stable window to the last; atomic final-segment latency was 5.835 seconds at p50, 7.985 seconds at p95, and 9.535 seconds maximum. Those latency figures include ASR, diarization, and translation and are not directly comparable to v0.10.0's original-final metric. The historical evaluator returned `passed: true`; the new asynchronous implementation remains In Review until its same-media soak and actual desktop gates run. Windows desktop capture/autosave and macOS runtime gates remain outstanding, and the ten anonymous clusters produced during the source do not establish speaker-label accuracy.
 
-Assist has deterministic protocol, immutable-profile, encrypted-pack revision/limit, content-free preview, oversize fail-closed, context-boundary, cancellation, App Server containment, completion-consistency, and renderer-state coverage. With `MEETING_TRANSCRIBER_FAKE=1` and `MEETING_TRANSCRIBER_FAKE_ASSIST=1`, the development fake sidecar emits a finalized segment during the active session after the first bounded audio packet and the fake provider streams suggestion text without a provider network request. These paths are disabled in packaged builds and still require explicit start, a selected audio source, and meeting-scoped consent. Manual Review remains optional because Send preflight freezes the one-use request pack automatically. The pinned Codex App Server initialized, reported an isolated signed-out account, returned its model catalog, and created an ephemeral no-tool thread locally; no live browser sign-in or authenticated model request was performed. ChatGPT plan behavior, real network streaming, selected-profile/private-pack behavior against the hosted model, model quality, provider-side latency, and the complete packaged flow remain unverified. The 20-second timeout is an enforced request bound, not a measured provider-latency guarantee. OS-encrypted private-context and Codex keyring behavior remain unverified on actual macOS hardware.
+Assist has deterministic protocol, immutable-profile, encrypted-pack revision/limit, content-free preview, oversize fail-closed, context-boundary, cancellation, App Server containment, completion-consistency, and renderer-state coverage. With `MEETING_TRANSCRIBER_FAKE=1` and `MEETING_TRANSCRIBER_FAKE_ASSIST=1`, the development fake sidecar emits a finalized segment during the active session after the first bounded audio packet and the fake provider streams suggestion text without a provider network request. These paths are disabled in packaged builds and still require explicit start, a selected audio source, and an explicit Copilot request. Manual Review remains optional because Send preflight freezes the one-use request pack automatically. The pinned Codex App Server initialized, reported an isolated signed-out account, returned its model catalog, and created an ephemeral no-tool thread locally; no live browser sign-in or authenticated model request was performed. ChatGPT plan behavior, real network streaming, selected-profile/private-pack behavior against the hosted model, model quality, provider-side latency, and the complete packaged flow remain unverified. The 20-second timeout is an enforced request bound, not a measured provider-latency guarantee. OS-encrypted private-context and Codex keyring behavior remain unverified on actual macOS hardware.
 
 The v0.6.0 deterministic gates cover the three-region responsive workspace, per-start permission modal, overlay lifecycle and bounded finalized-only projection, accessible/private policy, 60–100% private opacity, exact persisted schema, non-persisted recovery-gated click-through, independent shortcut availability/retry/reset, hardened window/preload/IPC contracts, and multi-display recovery. The isolated Windows source-app acceptance then rendered 1440/1120/880/760-pixel layouts without overflow, verified the separately focused permission dialog, Ready/Private/Accessible overlay states, the exact main-owned disclosure, 80% private opacity with content protection and taskbar exclusion, settings persistence after restart, click-through non-persistence and Show recovery, and Accessible restoration to opacity 1 with protection/taskbar exclusion disabled. Some non-recovery accelerators were unavailable because of operating-system conflicts and remained isolated from other shortcut actions. Actual macOS content protection, always-on-top, global shortcuts, display behavior, and opacity/click-through behavior remain In Review.
 

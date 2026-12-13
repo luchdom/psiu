@@ -4,7 +4,7 @@ import test from "node:test";
 
 test("main ingests accepted finals before renderer relay and binds Assist to backend session lifecycle", async () => {
   const main = await readFile(new URL("../main/index.js", import.meta.url), "utf8");
-  const backendEvents = sliceBetween(main, 'backend.on("event"', "function createWindow");
+  const backendEvents = sliceBetween(main, 'backend.on("event"', "function createSettingsWindow");
   assert.equal(
     backendEvents.indexOf('event.type === "final_segment"')
       < backendEvents.indexOf('webContents.send("meeting:backend-event"'),
@@ -22,11 +22,11 @@ test("main ingests accepted finals before renderer relay and binds Assist to bac
     'ipcMain.handle("meeting:audio"'
   );
   assert.match(start, /const engine = await backend\.startSession/);
-  assert.match(start, /const sessionContext = await resolveAssistSelection\(assistSelection\)/);
+  assert.match(start, /const sessionContext = await resolveAssistSelection\(settings\.copilotContext\)\.catch\(\(\) => null\)/);
   assert.match(start, /startAssistSession\(engine\.session_id, sessionContext\)/);
   assert.equal(start.indexOf("resolveAssistSelection") < start.indexOf("await backend.startSession"), true);
   assert.equal(start.indexOf("await backend.startSession") < start.indexOf("startAssistSession"), true);
-  assert.equal(start.indexOf("startAssistSession") < start.indexOf("return { ok: true, engine }"), true);
+  assert.equal(start.indexOf("startAssistSession") < start.indexOf("return { ok: true, engine, sources }"), true);
   assert.match(main, /function endAssistSession\(sessionId\)[^]*?assistController\?\.endSession\(sessionId\)[^]*?providerController\?\.stopSession\(sessionId\)/);
 });
 
@@ -57,7 +57,7 @@ test("a rejected stale start cannot overwrite an active capture's tray or overla
   );
 });
 
-test("Assist IPC and preload are narrow, question-only, and main-owned", async () => {
+test("text Assist remains question-only and one-use approval is owned by main", async () => {
   const [main, preload, protocol] = await Promise.all([
     readFile(new URL("../main/index.js", import.meta.url), "utf8"),
     readFile(new URL("../preload/index.cjs", import.meta.url), "utf8"),
@@ -67,15 +67,15 @@ test("Assist IPC and preload are narrow, question-only, and main-owned", async (
   for (const channel of [
     "meeting:assist-status",
     "meeting:assist-context",
-    "meeting:assist-consent",
     "meeting:assist-request",
-    "meeting:assist-cancel"
+    "meeting:assist-cancel",
+    "meeting:assist-screenshot"
   ]) assert.match(main, new RegExp(escapeRegex(channel)));
   assert.match(main, /normalizeRendererAssistRequest\(value\)/);
-  assert.match(main, /typeof enabled !== "boolean"/);
-  assert.match(main, /providerController\.grantConsent\(\{\s*sessionId: snapshot\.sessionId,\s*disclosureVersion: PROVIDER_DISCLOSURE_VERSION/s);
-  assert.match(main, /if \(!enabled\) \{\s*fakeAssistConsent = null;\s*providerController\?\.revokeConsent\(\)/s);
-  assert.match(main, /assistController\.request\(request\)/);
+  assert.doesNotMatch(main, /meeting:assist-consent|meeting:assist-screenshot-consent/);
+  assert.match(main, /providerController\.on\("status-changed", \(\) => \{[^]*?if \(current !== accountRevision\)[^]*?notifyWorkspaceAssistCanceled\(\)/u);
+  assert.match(main, /const approval = Object\.freeze\(\{ context, disclosureVersion: PROVIDER_DISCLOSURE_VERSION, model: modelId, assertCurrent \}\)/);
+  assert.match(main, /controller\.request\(request, \{ approval, screenshot: attachment\?\.dataUrl \}\)/);
   assert.match(main, /meeting:assist-context[^]*?assistController\?\.freezeContextForRequest\(\)/);
   assert.match(main, /if \(!snapshot \|\| snapshot\.segments\.length === 0\) return null;/);
   assert.doesNotMatch(
@@ -86,14 +86,15 @@ test("Assist IPC and preload are narrow, question-only, and main-owned", async (
   for (const method of [
     "getAssistStatus",
     "getAssistContext",
-    "setAssistConsent",
     "requestAssist",
     "cancelAssist",
     "onAssistEvent",
     "onAssistShortcut"
   ]) assert.match(preload, new RegExp(`\\b${method}:`));
-  assert.match(preload, /requestAssist: \(\{ question \}\) => ipcRenderer\.invoke\("meeting:assist-request", \{ question \}\)/);
+  assert.match(preload, /requestAssist: \(\{ question \}, cancelGeneration\) => ipcRenderer\.invoke\("meeting:assist-request", \{ question \}, cancelGeneration\)/);
+  assert.match(preload, /requestScreenshotAssist: \(\{ question \}, cancelGeneration, ticket\) => ipcRenderer\.invoke\(\s*"meeting:assist-screenshot", \{ question \}, cancelGeneration, ticket/);
   assert.doesNotMatch(preload, /requestAssist:[^\n]*(?:sessionId|contextRevision|objective|ephemeralContext|model|endpoint)/);
+  assert.doesNotMatch(preload, /requestScreenshotAssist:[^\n]*(?:dataUrl|displayId|sessionId|endpoint)/);
   assert.match(protocol, /value,[\s\n]*\["question"\],[\s\n]*"assistance request"/);
 });
 
@@ -114,7 +115,11 @@ test("global Assist shortcut only reveals the UI and fake assistance is developm
     main,
     /return !app\.isPackaged && process\.env\.MEETING_TRANSCRIBER_FAKE_ASSIST === "1";/
   );
-  assert.match(main, /if \(focusAssist\) mainWindow\.webContents\.send\("meeting:assist-shortcut"\)/);
+  const reveal = sliceBetween(main, "function showMainWindow", "function requestTrayStop");
+  assert.match(reveal, /focusAssist \? \["meeting:assist-shortcut"\]/);
+  assert.match(reveal, /overlayController\.show\(\{ focus: true \}\)/);
+  assert.match(reveal, /sendRenderer\(mainWindow, \.\.\.pendingWindowShow\)/);
+  assert.doesNotMatch(reveal, /startSession\(|grantConsent\(|requestAssist\(/);
 });
 
 test("release check gate includes every meeting-context, assistance, lifecycle, overlay, and debrief boundary module", async () => {

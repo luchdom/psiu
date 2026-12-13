@@ -9,8 +9,8 @@ test("overlay initializes hidden with hardened web preferences and an overt acce
   const status = await fixture.controller.initialize();
   const window = fixture.windows[0];
 
-  assert.equal(window.options.width, 560);
-  assert.equal(window.options.height, 360);
+  assert.equal(window.options.width, 960);
+  assert.equal(window.options.height, 600);
   assert.equal(window.options.alwaysOnTop, true);
   assert.deepEqual(window.options.webPreferences, {
     preload: "C:\\app\\overlay.cjs",
@@ -27,6 +27,8 @@ test("overlay initializes hidden with hardened web preferences and an overt acce
   assert.equal(window.opacity, 1);
   assert.equal(status.meeting.label, "Ready — not recording");
   assert.equal(status.overlay.mode, "accessible");
+  assert.equal(status.overlay.compact, false);
+  assert.equal("disclosure" in status.provider, false);
   assert.equal(status.disclosure.body.includes("not stealth"), true);
 });
 
@@ -265,6 +267,76 @@ test("bounds recover to an available display and debounced persistence keeps dis
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(fixture.store.value.bounds, { x: 100, y: 120, width: 620, height: 400 });
   assert.equal(fixture.store.value.displayId, 1);
+});
+
+test("one-line mode keeps the last expanded size for restoration and persistence", async () => {
+  const timers = [];
+  const fixture = createFixture({
+    setTimeoutFn: (callback) => {
+      timers.push(callback);
+      return timers.length;
+    },
+    clearTimeoutFn: () => {}
+  });
+  await fixture.controller.initialize();
+  const [window] = fixture.windows;
+  const expanded = { x: 100, y: 120, width: 900, height: 550 };
+  window.bounds = { ...expanded };
+  window.emit("resize");
+  const staleResize = timers.at(-1);
+  fixture.controller.beginSession("compact-session");
+  fixture.controller.setMeetingState("transcribing");
+
+  const collapsed = fixture.controller.toggleCompact();
+  assert.equal(collapsed.overlay.compact, true);
+  assert.equal(collapsed.overlay.visible, false);
+  assert.equal(collapsed.meeting.recording, true);
+  assert.deepEqual(window.bounds, { ...expanded, height: 50 });
+  assert.deepEqual(window.minimumSize, [420, 50]);
+  assert.equal(window.resizable, false);
+  assert.deepEqual(fixture.store.value.bounds, expanded);
+
+  window.bounds = { ...window.bounds, x: 160, y: 230 };
+  window.emit("move");
+  assert.equal(timers.at(-1), staleResize);
+  await staleResize();
+  assert.deepEqual(fixture.store.value.bounds, expanded);
+  assert.equal(fixture.controller.show().overlay.compact, true);
+  assert.equal(fixture.controller.hide().overlay.compact, true);
+
+  const restored = fixture.controller.setCompact(false);
+  assert.equal(restored.overlay.compact, false);
+  assert.equal(restored.meeting.recording, true);
+  assert.deepEqual(window.bounds, { ...expanded, x: 160, y: 230 });
+  assert.deepEqual(window.minimumSize, [420, 300]);
+  assert.equal(window.resizable, true);
+  await timers.at(-1)();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(fixture.store.value.bounds, window.bounds);
+});
+
+test("display recovery keeps compact bounds transient and reset restores the expanded window", async () => {
+  const displays = [{ id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1040 } }];
+  const fixture = createFixture({ displays });
+  await fixture.controller.initialize();
+  const [window] = fixture.windows;
+  const originalBounds = { ...window.bounds };
+  fixture.controller.setCompact(true);
+
+  displays[0] = { id: 2, workArea: { x: 0, y: 0, width: 1000, height: 640 } };
+  const recovered = await fixture.controller.recoverPlacement();
+  assert.equal(recovered.overlay.compact, true);
+  assert.deepEqual(window.bounds, { x: 40, y: 24, width: 960, height: 50 });
+  assert.deepEqual(fixture.store.value.bounds, originalBounds);
+  assert.equal(fixture.store.value.displayId, 1);
+
+  const reset = await fixture.controller.reset();
+  assert.equal(reset.overlay.compact, false);
+  assert.equal(reset.overlay.visible, true);
+  assert.equal(window.resizable, true);
+  assert.deepEqual(window.bounds, { x: 16, y: 24, width: 960, height: 600 });
+  assert.deepEqual(fixture.store.value.bounds, window.bounds);
+  assert.equal(fixture.store.value.displayId, 2);
 });
 
 test("delayed display recovery merges only placement and cannot restore stale user preferences", async () => {
@@ -533,6 +605,7 @@ function createFixture({
     bounds: null,
     displayId: null
   },
+  displays = [{ id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1040 } }],
   now = () => 0,
   setTimeoutFn = () => 1,
   clearTimeoutFn = () => {}
@@ -561,9 +634,9 @@ function createFixture({
   const controller = createOverlayController({
     BrowserWindow,
     screen: {
-      getAllDisplays: () => [{ id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1040 } }],
-      getPrimaryDisplay: () => ({ id: 1 }),
-      getDisplayMatching: () => ({ id: 1 })
+      getAllDisplays: () => displays,
+      getPrimaryDisplay: () => displays[0],
+      getDisplayMatching: () => displays[0]
     },
     platform: "win32",
     rendererEntry: "C:\\app\\overlay.html",
@@ -598,6 +671,8 @@ class FakeWindow extends EventEmitter {
     };
     this.visible = false;
     this.destroyed = false;
+    this.resizable = true;
+    this.minimumSize = [options.minWidth, options.minHeight];
     this.focusCalls = 0;
     this.showInactiveCalls = 0;
     this.webContents = new FakeWebContents();
@@ -617,6 +692,8 @@ class FakeWindow extends EventEmitter {
   setSkipTaskbar(value) { this.skipTaskbar = value; }
   setFocusable(value) { this.focusable = value; }
   setIgnoreMouseEvents(value) { this.ignoreMouseEvents = value; }
+  setMinimumSize(width, height) { this.minimumSize = [width, height]; }
+  setResizable(value) { this.resizable = value; }
   setBounds(value) { this.bounds = { ...value }; }
   getBounds() { return { ...this.bounds }; }
   loadFile(value) { this.loadedFile = value; return Promise.resolve(); }

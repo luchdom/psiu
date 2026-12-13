@@ -2,9 +2,10 @@ import path from "node:path";
 import {
   ALLOWED_CLOSE_BEHAVIORS,
   ALLOWED_LANGUAGES,
-  ALLOWED_TRANSLATION_MODES
+  ALLOWED_TRANSLATION_MODES,
+  normalizeCopilotContext
 } from "./settings-store.js";
-import { assertAvailableProviderMode } from "./provider-policy.js";
+import { PROVIDER_DISCLOSURE_VERSION, assertAvailableProviderMode, isProviderModelId } from "./provider-policy.js";
 
 const START_KEYS = new Set(["model", "language", "diarization", "translation"]);
 const SETTINGS_PATCH_KEYS = new Set([
@@ -16,7 +17,11 @@ const SETTINGS_PATCH_KEYS = new Set([
   "closeBehavior",
   "minimizeToTray",
   "launchAtStartup",
-  "providerMode"
+  "providerMode",
+  "providerModel",
+  "copilotContext",
+  "copilotScreenshots",
+  "screenshotShortcutEnabled"
 ]);
 const LANGUAGE_SET = new Set(ALLOWED_LANGUAGES);
 const TRANSLATION_SET = new Set(ALLOWED_TRANSLATION_MODES);
@@ -112,6 +117,23 @@ export function validateRendererSettingsPatch(value, { catalog } = {}) {
     } catch {
       throw new TypeError("The assistance provider setting is invalid or unavailable.");
     }
+  }
+  if ("providerModel" in value) {
+    if (value.providerModel !== null && !isProviderModelId(value.providerModel)) {
+      throw new TypeError("The ChatGPT model selection is invalid.");
+    }
+    patch.providerModel = value.providerModel;
+  }
+  if ("copilotContext" in value) patch.copilotContext = normalizeCopilotContext(value.copilotContext);
+  if ("copilotScreenshots" in value) {
+    if (typeof value.copilotScreenshots !== "boolean") throw new TypeError("The Copilot screenshots setting is invalid.");
+    patch.copilotScreenshots = value.copilotScreenshots;
+  }
+  if ("screenshotShortcutEnabled" in value) {
+    if (typeof value.screenshotShortcutEnabled !== "boolean") {
+      throw new TypeError("The screenshot shortcut setting is invalid.");
+    }
+    patch.screenshotShortcutApproval = value.screenshotShortcutEnabled ? PROVIDER_DISCLOSURE_VERSION : null;
   }
   return patch;
 }

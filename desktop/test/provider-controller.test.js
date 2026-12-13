@@ -24,36 +24,46 @@ test("Provider Off short-circuits before context or ChatGPT runtime work", async
   assert.equal(chatGPT.statusCalls, 0);
 });
 
-test("consent is exact, per-session, and reset on session, mode, stop, and sign-out changes", async () => {
+test("approval is exact, bound to one context and consumed by one request", async () => {
   const chatGPT = createChatGPTProvider();
-  const controller = new ProviderController({ chatGPTProvider: chatGPT });
-  controller.setMode("chatgpt");
-  controller.startSession("meeting-one");
-
-  await assert.rejects(request(controller, "meeting-one"), { code: "consent_required" });
-  assert.throws(() => controller.grantConsent({
-    sessionId: "meeting-one",
-    disclosureVersion: "old-disclosure"
-  }), { code: "consent_version_mismatch" });
-  grant(controller, "meeting-one");
-  await request(controller, "meeting-one");
-
+  const controller = readyController({ chatGPT, sessionId: "meeting-one" });
+  const context = createContextSnapshot("meeting-one");
+  const ask = (approval, contextSnapshot = context) => controller.requestAssist({
+    sessionId: "meeting-one", contextSnapshot, question: "What should I say?", approval
+  });
+  await assert.rejects(ask(undefined), { code: "consent_required" });
+  await assert.rejects(ask({ ...approve(context), disclosureVersion: "old" }), { code: "consent_required" });
+  await assert.rejects(ask(approve(context), createContextSnapshot("meeting-one")), { code: "consent_required" });
+  const approval = approve(context);
+  await ask(approval);
+  await assert.rejects(ask(approval), { code: "consent_required" });
   controller.startSession("meeting-two");
-  await assert.rejects(request(controller, "meeting-two"), { code: "consent_required" });
-  grant(controller, "meeting-two");
-  controller.setMode("off");
-  controller.setMode("chatgpt");
-  await assert.rejects(request(controller, "meeting-two"), { code: "consent_required" });
-
-  grant(controller, "meeting-two");
-  controller.stopSession();
-  controller.startSession("meeting-three");
-  await assert.rejects(request(controller, "meeting-three"), { code: "consent_required" });
-
-  grant(controller, "meeting-three");
+  await assert.rejects(ask(approve(context)), { code: "invalid_session" });
   assert.equal(await controller.disconnectAccount(), true);
   assert.equal(chatGPT.logoutCalls, 1);
-  await assert.rejects(request(controller, "meeting-three"), { code: "provider_off" });
+  await assert.rejects(ask(approve(context)), { code: "provider_off" });
+  assert.equal(chatGPT.streamCalls, 1);
+});
+
+test("an explicit model comes from the signed-in catalogue and does not silently fall back", async () => {
+  const model = { id: "test-image", label: "Test image", supportsImages: true };
+  const status = createStatus({ models: [createStatus().model, model] });
+  const chatGPT = createChatGPTProvider({ status });
+  const controller = readyController({ chatGPT, sessionId: "meeting-model" });
+  controller.configure({ model: model.id });
+  assert.equal((await controller.getStatus()).model, model);
+  const context = createContextSnapshot("meeting-model");
+  await assert.rejects(request(controller, "meeting-model"), { code: "consent_required" });
+  await controller.requestAssist({
+    sessionId: "meeting-model", contextSnapshot: context, question: "What next?",
+    approval: { ...approve(context), model: model.id }
+  });
+  controller.configure({ model: "removed" });
+  const unavailable = await controller.getStatus();
+  assert.equal(unavailable.configured, false);
+  assert.equal(unavailable.model, null);
+  controller.configure({ model: null });
+  assert.equal((await controller.getStatus()).model, status.model);
 });
 
 test("controller forwards normalized request identity without exposing account secrets", async () => {
@@ -62,7 +72,7 @@ test("controller forwards normalized request identity without exposing account s
     privateToken: "PRIVATE_CHATGPT_TOKEN_CANARY",
     async streamAssist({ model, onEvent }) {
       this.streamCalls += 1;
-      assert.equal(model, null, "model selection belongs to the ChatGPT provider");
+      assert.equal(model, "gpt-5.6-luna");
       await onEvent({ type: "delta", delta: "Use " });
       await onEvent({
         type: "completed",
@@ -77,9 +87,11 @@ test("controller forwards normalized request identity without exposing account s
   });
   const controller = readyController({ chatGPT, sessionId: "meeting-events" });
 
+  const context = createContextSnapshot("meeting-events", 1);
   const result = await controller.requestAssist({
     sessionId: "meeting-events",
-    contextSnapshot: createContextSnapshot("meeting-events", 1),
+    contextSnapshot: context,
+    approval: approve(context),
     question: "What should I say?",
     onEvent: (event) => delivered.push(event)
   });
@@ -139,14 +151,12 @@ test("sign-out failure still turns assistance Off and remains retryable", async 
   const controller = new ProviderController({ chatGPTProvider: chatGPT });
   controller.setMode("chatgpt");
   controller.startSession("meeting-signout");
-  grant(controller, "meeting-signout");
 
   await assert.rejects(controller.disconnectAccount(), { code: "chatgpt_logout_failed" });
   const status = await controller.getStatus();
   assert.equal(status.mode, "off");
   assert.equal(status.authState, "sign_out_failed");
   assert.equal(status.removable, true);
-  assert.equal(status.consentGranted, false);
   assert.equal(chatGPT.statusCalls, 0, "Off status must not restart the provider runtime");
 });
 
@@ -238,14 +248,15 @@ function readyController({ chatGPT, sessionId, ...dependencies }) {
   const controller = new ProviderController({ chatGPTProvider: chatGPT, ...dependencies });
   controller.setMode("chatgpt");
   controller.startSession(sessionId);
-  grant(controller, sessionId);
   return controller;
 }
 
 function request(controller, sessionId) {
+  const context = createContextSnapshot(sessionId);
   return controller.requestAssist({
     sessionId,
-    contextSnapshot: createContextSnapshot(sessionId),
+    contextSnapshot: context,
+    approval: approve(context),
     question: "What should I say?"
   });
 }
@@ -269,8 +280,8 @@ function createContextSnapshot(sessionId, revision = 1) {
   });
 }
 
-function grant(controller, sessionId) {
-  return controller.grantConsent({ sessionId, disclosureVersion: PROVIDER_DISCLOSURE_VERSION });
+function approve(context) {
+  return { context, disclosureVersion: PROVIDER_DISCLOSURE_VERSION, model: "gpt-5.6-luna", assertCurrent() {} };
 }
 
 function createChatGPTProvider({ status = createStatus(), privateToken = null, streamAssist } = {}) {

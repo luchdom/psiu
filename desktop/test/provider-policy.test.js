@@ -27,11 +27,11 @@ test("provider policy defaults to Off and represents the future local mode as un
 });
 
 test("provider disclosure and external navigation use fixed main-owned values", () => {
-  assert.match(PROVIDER_DISCLOSURE.summary, /Connecting ChatGPT, choosing a meeting profile, or editing private context sends no meeting content\./);
-  assert.match(PROVIDER_DISCLOSURE.summary, /question.*shown built-in profile.*private context packs.*finalized transcript text.*anonymous speaker labels and timestamps/i);
-  assert.match(PROVIDER_DISCLOSURE.summary, /Audio, draft transcript text, translations, unselected packs, and manual speaker names are never sent\./);
-  assert.match(PROVIDER_DISCLOSURE.summary, /Codex manages ChatGPT sign-in and token refresh outside the renderer/i);
-  assert.match(PROVIDER_DISCLOSURE.summary, /connected ChatGPT plan instead of a separately billed API key/i);
+  assert.match(PROVIDER_DISCLOSURE.summary, /Send to ChatGPT shares your question, the selected meeting profile and private context, and finalized transcript text/u);
+  assert.match(PROVIDER_DISCLOSURE.summary, /Analyze screenshot also sends one image of the display containing the overlay/u);
+  assert.match(PROVIDER_DISCLOSURE.summary, /including anything visible on that display/u);
+  assert.match(PROVIDER_DISCLOSURE.summary, /The transcript text excludes drafts, translations, and manual speaker names\. Audio stays on this device/u);
+  assert.match(PROVIDER_DISCLOSURE.summary, /connected ChatGPT plan/u);
   assert.deepEqual(PROVIDER_DISCLOSURE.links.map(({ id }) => id), [
     "privacy",
     "data-controls",
@@ -93,10 +93,10 @@ test("provider policy stores only Off or ChatGPT and safely disables the legacy 
     providerMode: "chatgpt",
     openAIModel: "renderer-controlled"
   }), {
-    providerMode: "chatgpt"
+    providerMode: "chatgpt", providerModel: null, screenshotShortcutApproval: null
   });
-  assert.deepEqual(sanitizeStoredProviderSettings({ providerMode: "openai" }), { providerMode: "off" });
-  assert.deepEqual(sanitizeStoredProviderSettings({ providerMode: "local" }), { providerMode: "off" });
+  assert.deepEqual(sanitizeStoredProviderSettings({ providerMode: "openai" }), { providerMode: "off", providerModel: null, screenshotShortcutApproval: null });
+  assert.deepEqual(sanitizeStoredProviderSettings({ providerMode: "local" }), { providerMode: "off", providerModel: null, screenshotShortcutApproval: null });
 });
 
 test("questions and finalized transcript context are UTF-8 bounded", () => {
